@@ -1766,6 +1766,23 @@ impl From<Rgb> for Rgba {
     }
 }
 
+/// A trait representing all pixels that are made up of a fixed amount of 8-bit channels, which is
+/// what [filters][crate::filter] operate on.
+///
+/// This is implemented for [`Luma`], [`Rgb`], and [`Rgba`], and cannot be implemented for other
+/// types.
+pub trait Channels: Pixel + sealed::Sealed {
+    /// The amount of channels, including the alpha channel.
+    const CHANNELS: usize = Self::COLOR_TYPE.channels();
+
+    /// Whether the last channel is an alpha channel.
+    const HAS_ALPHA: bool = Self::COLOR_TYPE.has_alpha();
+}
+
+impl Channels for Luma {}
+impl Channels for Rgb {}
+impl Channels for Rgba {}
+
 /// A trait representing all pixels that can be safely represented as either RGB or RGBA true color.
 pub trait TrueColor: Pixel {
     /// Returns the pixel as an (r, g, b) tuple.
