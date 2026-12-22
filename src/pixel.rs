@@ -499,58 +499,43 @@ impl FromVector<1> for BitPixel {
     }
 }
 
-macro_rules! scale_subpixels {
-    ($src_depth:expr, $target_depth:expr, $data:expr) => {{
-        if $src_depth == $target_depth {
-            Cow::from($data)
+/// Rescales big-endian samples from one bit depth to another, mapping the full range of the source
+/// depth to the full range of the target depth.
+///
+/// Samples of 8 bits or less take up one byte each, and 16-bit samples take up two.
+fn scale_subpixels(source_depth: u8, target_depth: u8, data: &[u8]) -> Result<Cow<'_, [u8]>> {
+    if source_depth == target_depth {
+        return Ok(Cow::Borrowed(data));
+    }
+    if !matches!(source_depth, 1 | 2 | 4 | 8 | 16) || !matches!(target_depth, 1 | 2 | 4 | 8 | 16) {
+        return Err(DecodingError(format!(
+            "cannot convert from a bit depth of {source_depth} to {target_depth}"
+        )));
+    }
+
+    let source_max = (1_u32 << source_depth) - 1;
+    let target_max = (1_u32 << target_depth) - 1;
+    let scale = |sample: u32| (sample.min(source_max) * target_max + source_max / 2) / source_max;
+
+    let mut out = Vec::with_capacity(data.len() * 2);
+    let mut push = |sample: u32| {
+        if target_depth == 16 {
+            out.extend_from_slice(&(scale(sample) as u16).to_be_bytes());
         } else {
-            if !$src_depth.is_power_of_two() {
-                return Err(DecodingError(format!(
-                    "source depth {} is not a power of two",
-                    $src_depth
-                )));
-            }
-            debug_assert!(
-                $target_depth.is_power_of_two(),
-                "target depth {} is not a power of two",
-                $target_depth,
-            );
-
-            if $src_depth <= 8 && $target_depth <= 8 {
-                Cow::from(if $src_depth < $target_depth {
-                    let scale = $target_depth / $src_depth;
-                    $data.iter().map(|n| *n * scale).collect::<Vec<_>>()
-                } else {
-                    let scale = $src_depth / $target_depth;
-                    $data.iter().map(|n| *n / scale).collect::<Vec<_>>()
-                })
-            } else if $src_depth < $target_depth {
-                let scale = $target_depth as usize / $src_depth as usize;
-                let mut result = Vec::with_capacity($data.len() * scale);
-
-                for n in $data {
-                    result.extend((*n as usize * scale).to_be_bytes());
-                }
-
-                Cow::from(result)
-            } else {
-                let scale = $src_depth as usize / $target_depth as usize;
-                let mut result = Vec::with_capacity($data.len() / scale);
-
-                for chunk in $data.chunks_exact(scale) {
-                    let sum = chunk
-                        .iter()
-                        .rev()
-                        .enumerate()
-                        .map(|(i, &x)| (x as usize) << (8 * i))
-                        .sum::<usize>();
-                    result.push((sum / scale) as u8);
-                }
-
-                Cow::from(result)
-            }
+            out.push(scale(sample) as u8);
         }
-    }};
+    };
+
+    if source_depth == 16 {
+        for sample in data.chunks_exact(2) {
+            push(u32::from(u16::from_be_bytes([sample[0], sample[1]])));
+        }
+    } else {
+        for &sample in data {
+            push(u32::from(sample));
+        }
+    }
+    Ok(Cow::Owned(out))
 }
 
 macro_rules! propagate_data {
@@ -606,7 +591,7 @@ impl Pixel for Luma {
     ) -> Result<Self> {
         propagate_palette!(palette, data);
 
-        let data = scale_subpixels!(bit_depth, Self::BIT_DEPTH, data);
+        let data = scale_subpixels(bit_depth, Self::BIT_DEPTH, data)?;
         propagate_data!(data);
 
         match color_type {
@@ -728,7 +713,7 @@ impl Pixel for Rgb {
         palette: Option<&[P]>,
     ) -> Result<Self> {
         propagate_palette!(palette, data);
-        let data = scale_subpixels!(bit_depth, Self::BIT_DEPTH, data);
+        let data = scale_subpixels(bit_depth, Self::BIT_DEPTH, data)?;
 
         match color_type {
             ColorType::Rgb | ColorType::Rgba => {
@@ -953,7 +938,7 @@ impl Pixel for Rgba {
         palette: Option<&[P]>,
     ) -> Result<Self> {
         propagate_palette!(palette, data);
-        let data = scale_subpixels!(bit_depth, Self::BIT_DEPTH, data);
+        let data = scale_subpixels(bit_depth, Self::BIT_DEPTH, data)?;
 
         match color_type {
             ColorType::Rgb => {
@@ -1428,7 +1413,7 @@ impl Pixel for Dynamic {
             propagate_data!(data, 1);
             Self::BitPixel(BitPixel(data[0] != 0))
         } else {
-            let data = scale_subpixels!(bit_depth, Self::BIT_DEPTH, data);
+            let data = scale_subpixels(bit_depth, Self::BIT_DEPTH, data)?;
 
             match color_type {
                 ColorType::Luma | ColorType::LumaA => {

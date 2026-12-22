@@ -115,3 +115,39 @@ fn test_gh_17() -> ril::Result<()> {
     image.mask_alpha(&mask);
     image.save_inferred("tests/out/gh_17.png")
 }
+
+fn encode_png(
+    (width, height): (u32, u32),
+    color: png::ColorType,
+    depth: png::BitDepth,
+    palette: Option<(&[u8], &[u8])>,
+    data: &[u8],
+) -> Vec<u8> {
+    let mut out = Vec::new();
+    let mut encoder = png::Encoder::new(&mut out, width, height);
+    encoder.set_color(color);
+    encoder.set_depth(depth);
+    if let Some((palette, transparency)) = palette {
+        encoder.set_palette(palette.to_vec());
+        encoder.set_trns(transparency.to_vec());
+    }
+    let mut writer = encoder.write_header().unwrap();
+    writer.write_image_data(data).unwrap();
+    writer.finish().unwrap();
+    out
+}
+
+#[test]
+fn test_png_decode_16_bit() -> ril::Result<()> {
+    let bytes = encode_png(
+        (1, 1),
+        png::ColorType::Rgb,
+        png::BitDepth::Sixteen,
+        None,
+        &[0x80, 0x00, 0x40, 0x00, 0xFF, 0xFF],
+    );
+    let image = Image::<Rgb>::from_bytes(ImageFormat::Png, bytes)?;
+
+    assert_eq!(image.data(), [Rgb::new(128, 64, 255)]);
+    Ok(())
+}
