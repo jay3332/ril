@@ -1,7 +1,7 @@
 use super::ColorType;
 use crate::{
     encode::{self, Decoder, Encoder},
-    Error, Image, ImageFormat, OverlayMode, Pixel, Result, SingleFrameIterator,
+    Error, Image, ImageFormat, Pixel, Result, SingleFrameIterator,
 };
 
 use jpeg_decoder::PixelFormat as DecoderPixelFormat;
@@ -9,7 +9,6 @@ use jpeg_encoder::ColorType as EncoderColorType;
 use std::{
     io::{Read, Write},
     marker::PhantomData,
-    num::NonZeroU32,
 };
 
 /// JPEG encoder options.
@@ -199,14 +198,13 @@ impl<P: Pixel, R: Read> Decoder<P, R> for JpegDecoder<P, R> {
             })
             .collect::<Result<Vec<_>>>()?;
 
-        Ok(Image {
-            width: NonZeroU32::new(info.width as u32).unwrap(),
-            height: NonZeroU32::new(info.height as u32).unwrap(),
+        Image::from_decoded(
+            info.width as u32,
+            info.height as u32,
             data,
-            format: ImageFormat::Jpeg,
-            overlay: OverlayMode::default(),
-            palette: None,
-        })
+            ImageFormat::Jpeg,
+            None,
+        )
     }
 
     fn decode_sequence(&mut self, stream: R) -> Result<Self::Sequence> {
