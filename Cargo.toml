@@ -4,6 +4,7 @@ authors = ["jay3332"]
 version = "0.11.0"
 license = "MIT"
 edition = "2021"
+rust-version = "1.75"
 description = "Rust Imaging Library: A performant and high-level image processing crate for Rust"
 repository = "https://github.com/jay3332/ril"
 homepage = "https://github.com/jay3332/ril"
@@ -12,7 +13,7 @@ keywords = ["ril", "imaging", "image", "processing", "editing"]
 categories = ["encoding", "graphics", "multimedia", "visualization"]
 
 [dependencies]
-num-traits = "0.2"
+num-traits = "0.2.19"
 fast_image_resize = { version = "^4.0", optional = true }
 png = { version = "^0.17", optional = true }
 jpeg-decoder = { version = "^0.3", optional = true }
