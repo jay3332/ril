@@ -83,7 +83,7 @@ impl<'mask, F: Filter> Mask<'mask, F> {
     }
 }
 
-impl<'mask, F: Filter> Filter for Mask<'mask, F>
+impl<F: Filter> Filter for Mask<'_, F>
 where
     F::Output: From<F::Input>,
 {
