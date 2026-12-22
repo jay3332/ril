@@ -3,7 +3,7 @@ If you want to contribute to this project, thanks! This document goes over some 
 abide by when contributing.
 
 ## Prerequisites
-Make sure you have the stable Rust toolchain and that your Rust version is at least v1.61.0.
+Make sure you have the stable Rust toolchain and that your Rust version is at least v1.75.0.
 
 ## Basic Guidelines
 - Test to see if all tests still work using `cargo test --features=all`.
