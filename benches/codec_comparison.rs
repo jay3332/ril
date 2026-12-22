@@ -1,20 +1,30 @@
-use criterion::{criterion_group, criterion_main, Criterion};
+use criterion::{
+    criterion_group, criterion_main, measurement::WallTime, BenchmarkGroup, Criterion,
+};
 use image::{codecs, DynamicImage, ExtendedColorType, ImageEncoder};
 use ril::encodings::webp::{WebPEncoderOptions, WebPStaticEncoder};
 use ril::prelude::*;
 use std::time::Duration;
 
-const FORMATS: [(ImageFormat, image::ImageFormat, &str); 3] = [
+const FORMATS: [(ImageFormat, image::ImageFormat, &str); 4] = [
     (ImageFormat::Png, image::ImageFormat::Png, "PNG"),
     (ImageFormat::Jpeg, image::ImageFormat::Jpeg, "JPEG"),
-    (ImageFormat::WebP, image::ImageFormat::WebP, "WebP"),
+    (ImageFormat::Gif, image::ImageFormat::Gif, "GIF"),
+    (ImageFormat::WebP, image::ImageFormat::WebP, "lossless WebP"),
 ];
 
-/// Encodes an image losslessly, since that is the only kind of WebP image that image-rs can encode.
-fn encode_lossless(image: &Image<Rgb>) -> Vec<u8> {
-    let options = WebPEncoderOptions::new().with_lossless(true);
-    let metadata = EncoderMetadata::from(image).with_config(options);
+fn encode(image: &Image<Rgb>, format: ImageFormat) -> Vec<u8> {
     let mut out = Vec::new();
+    if format != ImageFormat::WebP {
+        image.encode(format, &mut out).unwrap();
+        return out;
+    }
+
+    // image-rs can only encode lossless WebP images, and only as fast as possible
+    let options = WebPEncoderOptions::new()
+        .with_lossless(true)
+        .with_quality(0.0);
+    let metadata = EncoderMetadata::from(image).with_config(options);
     let mut encoder = WebPStaticEncoder::new(&mut out, metadata).unwrap();
     encoder.add_frame(image).unwrap();
     encoder.finish().unwrap();
@@ -34,11 +44,30 @@ fn encode_image_rs(image: &DynamicImage, format: image::ImageFormat) -> Vec<u8> 
             codecs::jpeg::JpegEncoder::new_with_quality(&mut out, 90)
                 .write_image(pixels, width, height, color)
         }
+        image::ImageFormat::Gif => {
+            codecs::gif::GifEncoder::new(&mut out).encode(pixels, width, height, color)
+        }
         _ => codecs::webp::WebPEncoder::new_lossless(&mut out)
             .write_image(pixels, width, height, color),
     }
     .unwrap();
     out
+}
+
+/// Decodes the same file with both.
+fn bench_decode(
+    c: &mut BenchmarkGroup<'_, WallTime>,
+    format: ImageFormat,
+    other_format: image::ImageFormat,
+    name: &str,
+    data: &[u8],
+) {
+    c.bench_function(format!("decode {name} 640x480 (ril)"), |b| {
+        b.iter(|| Image::<Rgb>::from_bytes(format, data).unwrap());
+    });
+    c.bench_function(format!("decode {name} 640x480 (image-rs)"), |b| {
+        b.iter(|| image::load_from_memory_with_format(data, other_format).unwrap());
+    });
 }
 
 pub fn bench_codecs(c: &mut Criterion) {
@@ -51,31 +80,25 @@ pub fn bench_codecs(c: &mut Criterion) {
         .measurement_time(Duration::from_secs(2));
 
     for (format, other_format, name) in FORMATS {
-        // Both decode the same file
-        let mut data = Vec::new();
-        image.encode(format, &mut data).unwrap();
-        c.bench_function(format!("decode {name} 640x480 (ril)"), |b| {
-            b.iter(|| Image::<Rgb>::from_bytes(format, &data).unwrap());
-        });
-        c.bench_function(format!("decode {name} 640x480 (image-rs)"), |b| {
-            b.iter(|| image::load_from_memory_with_format(&data, other_format).unwrap());
-        });
-
+        bench_decode(&mut c, format, other_format, name, &encode(&image, format));
         c.bench_function(format!("encode {name} 640x480 (ril)"), |b| {
-            b.iter(|| {
-                if format == ImageFormat::WebP {
-                    return encode_lossless(&image);
-                }
-                let mut out = Vec::new();
-                image.encode(format, &mut out).unwrap();
-                out
-            });
+            b.iter(|| encode(&image, format));
         });
         c.bench_function(format!("encode {name} 640x480 (image-rs)"), |b| {
             b.iter(|| encode_image_rs(&other, other_format));
         });
     }
 
+    // image-rs cannot encode these
+    let mut data = Vec::new();
+    image.encode(ImageFormat::WebP, &mut data).unwrap();
+    bench_decode(
+        &mut c,
+        ImageFormat::WebP,
+        image::ImageFormat::WebP,
+        "lossy WebP",
+        &data,
+    );
     c.bench_function("encode lossy WebP 640x480 (ril)", |b| {
         b.iter(|| {
             let mut out = Vec::new();
