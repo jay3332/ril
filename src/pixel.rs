@@ -612,15 +612,11 @@ impl Pixel for Luma {
 
     #[allow(clippy::cast_lossless)]
     fn merge_with_alpha(self, other: Self, alpha: u8) -> Self {
-        let alpha = alpha as f32 / 255.;
-        let base_l = self.0 as f32 / 255.;
-        let overlay_l = other.0 as f32 / 255.;
+        let alpha = alpha as u32;
+        let sum = self.0 as u32 * (255 - alpha) + other.0 as u32 * alpha;
 
-        let a_diff = 1. - alpha;
-        let a = a_diff.mul_add(255., alpha);
-        let l = (a_diff * 255.).mul_add(base_l, alpha * overlay_l) / a;
-
-        Self((l * 255.) as u8)
+        // Divide by 255, rounding to nearest
+        Self(((sum + 127) / 255) as u8)
     }
 
     fn from_dynamic(dynamic: Dynamic) -> Self {

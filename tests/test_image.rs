@@ -101,6 +101,15 @@ fn test_hex_codes_reject_multi_byte_characters() {
 }
 
 #[test]
+fn test_luma_blending() {
+    let (black, white) = (Luma::new(0), Luma::new(255));
+
+    assert_eq!(black.merge_with_alpha(white, 128), Luma::new(128));
+    assert_eq!(black.merge_with_alpha(white, 0), black);
+    assert_eq!(black.merge_with_alpha(white, 255), white);
+}
+
+#[test]
 fn test_lines_and_polygons_with_gradients() {
     let (red, blue) = (Rgb::new(255, 0, 0), Rgb::new(0, 0, 255));
     let gradient = || LinearGradient::new().with_colors([red, blue]);
