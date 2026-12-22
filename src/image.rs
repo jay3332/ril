@@ -128,6 +128,20 @@ impl<P: Pixel> Image<P> {
         }
     }
 
+    /// Creates an image with the same dimensions and metadata as this one, except for its palette.
+    pub(crate) fn with_new_data<T: Pixel>(&self, data: Vec<T>) -> Image<T> {
+        assert_eq!(self.data.len(), data.len(), "malformed data");
+
+        Image {
+            width: self.width,
+            height: self.height,
+            data,
+            format: self.format,
+            overlay: self.overlay,
+            palette: None,
+        }
+    }
+
     /// Creates an image from decoded data, which comes from untrusted input and so is validated
     /// here rather than asserted.
     #[allow(dead_code)] // only used by decoders, which are all behind cargo features
@@ -993,15 +1007,22 @@ impl<P: Pixel> Image<P> {
 
     /// Applies the given [`Filter`] to this image in place.
     pub fn apply_filter(&mut self, filter: &impl Filter<Input = P, Output = P>) {
-        let old = self.clone();
-        self.map_in_place(|x, y, pixel| *pixel = filter.apply_pixel(&old, x, y, *pixel));
+        self.set_data(filter.apply_image(self).data);
     }
 
     /// Applies the given [`Filter`] to this image, returning a new image.
+    ///
+    /// # Panics
+    /// * The filter does not preserve the dimensions of the image.
     #[must_use]
     pub fn filtered<T: Pixel>(self, filter: &impl Filter<Input = P, Output = T>) -> Image<T> {
-        let old = self.clone();
-        self.map_pixels_with_coords(|x, y, pixel| filter.apply_pixel(&old, x, y, pixel))
+        let filtered = filter.apply_image(&self);
+        assert_eq!(
+            self.dimensions(),
+            filtered.dimensions(),
+            "filters must preserve the dimensions of the image"
+        );
+        filtered
     }
 
     /// Crops this image in place to the given bounding box.

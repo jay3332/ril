@@ -29,6 +29,22 @@ pub trait Filter {
         y: u32,
         pixel: Self::Input,
     ) -> Self::Output;
+
+    /// Applies the filter to every pixel of the given image.
+    ///
+    /// The result must be the same as calling [`Self::apply_pixel`] on each pixel, which is what
+    /// this does by default. Implement this if there is a faster way to filter an entire image.
+    fn apply_image(&self, image: &Image<Self::Input>) -> Image<Self::Output> {
+        let mut data = Vec::with_capacity(image.data.len());
+        for (y, row) in (0..).zip(image.rows()) {
+            data.extend(
+                (0..)
+                    .zip(row)
+                    .map(|(x, pixel)| self.apply_pixel(image, x, y, *pixel)),
+            );
+        }
+        image.with_new_data(data)
+    }
 }
 
 /// An identity filter. This filter does not modify the image in any way.
@@ -428,23 +444,95 @@ macro_rules! impl_convolution_apply_pixel {
             }
         }
 
-        Self::Output::from_vector(output.map(|e| {
-            let min = <O::Element as Bounded>::min_value().as_();
-            let max = <O::Element as Bounded>::max_value().as_();
-            let e = num_traits::clamp(e, min, max);
-
-            // Converting to an integer truncates, so round to nearest. This has no effect if the
-            // kernel itself is made up of integers.
-            let truncated: O::Element = e.as_();
-            let floor: E = truncated.as_();
-            let fract = e - floor;
-            if fract + fract >= E::one() {
-                (floor + E::one()).as_()
-            } else {
-                truncated
-            }
-        }))
+        Self::Output::from_vector(output.map(round_element))
     }};
+}
+
+/// Converts the weighted sum of a component back to the type of the component.
+#[inline]
+fn round_element<E, T>(element: E) -> T
+where
+    E: Num + AsPrimitive<T> + PartialOrd,
+    T: Copy + Bounded + AsPrimitive<E>,
+{
+    let element = num_traits::clamp(element, T::min_value().as_(), T::max_value().as_());
+
+    // Converting to an integer truncates, so round to nearest. This has no effect if the kernel
+    // itself is made up of integers.
+    let truncated: T = element.as_();
+    let floor: E = truncated.as_();
+    let fract = element - floor;
+    if fract + fract >= E::one() {
+        (floor + E::one()).as_()
+    } else {
+        truncated
+    }
+}
+
+/// Convolves an entire image. This gives the exact same result as convolving each pixel on its own,
+/// as the weights are applied in the same order.
+///
+/// Here, each weight is applied to a whole row at once, which can be vectorized.
+fn convolve_image<const N: usize, I, O, E>(
+    image: &Image<I>,
+    weight: impl Fn(usize, usize) -> E,
+    (kernel_height, kernel_width): (usize, usize),
+    (center_y, center_x): (usize, usize),
+) -> Image<O>
+where
+    I: Pixel + IntoVector<N>,
+    O: Pixel + FromVector<N>,
+    E: Num + AsPrimitive<O::Element> + PartialOrd,
+    I::Element: Copy + AsPrimitive<E>,
+    O::Element: Copy + Bounded + Zero + AsPrimitive<E>,
+{
+    let (width, height) = (image.width() as usize, image.height() as usize);
+
+    // The rows that are covered by the kernel, extended by their edges. Source row `y` is stored in
+    // slot `y % kernel_height`, so that moving down by a row only replaces a single slot.
+    let row_len = (width + kernel_width - 1) * N;
+    let mut rows = vec![E::zero(); row_len * kernel_height];
+    let mut row_indices = vec![usize::MAX; kernel_height];
+
+    let mut sums = vec![E::zero(); width * N];
+    let mut data = Vec::with_capacity(image.data.len());
+
+    for y in 0..height {
+        sums.fill(E::zero());
+
+        for i in 0..kernel_height {
+            let source_y = (y + i).saturating_sub(center_y).min(height - 1);
+            let slot = source_y % kernel_height;
+            let row = &mut rows[slot * row_len..][..row_len];
+
+            if row_indices[slot] != source_y {
+                row_indices[slot] = source_y;
+
+                let source = &image.data[source_y * width..][..width];
+                for (x, dest) in row.chunks_exact_mut(N).enumerate() {
+                    let pixel = source[x.saturating_sub(center_x).min(width - 1)];
+                    dest.copy_from_slice(pixel.into_vector().map(AsPrimitive::as_).elements());
+                }
+            }
+
+            for j in 0..kernel_width {
+                let weight = weight(i, j);
+                for (sum, &element) in sums.iter_mut().zip(&row[j * N..]) {
+                    *sum = *sum + element * weight;
+                }
+            }
+        }
+
+        data.extend(sums.chunks_exact(N).map(|sum| {
+            let mut elements = [O::Element::zero(); N];
+            for (element, &sum) in elements.iter_mut().zip(sum) {
+                *element = round_element(sum);
+            }
+            O::from_vector(Vector::new(elements))
+        }));
+    }
+
+    image.with_new_data(data)
 }
 
 impl<const KERNEL_WIDTH: usize, const KERNEL_HEIGHT: usize, const N: usize, I, O, E> Filter
@@ -470,6 +558,15 @@ where
             self, image, x, y;
             Self::center(), KERNEL_WIDTH, KERNEL_HEIGHT
         }
+    }
+
+    fn apply_image(&self, image: &Image<Self::Input>) -> Image<Self::Output> {
+        convolve_image(
+            image,
+            |i, j| self.weight(i, j),
+            (KERNEL_HEIGHT, KERNEL_WIDTH),
+            Self::center(),
+        )
     }
 }
 
@@ -601,5 +698,14 @@ where
             self, image, x, y;
             self.center(), self.width, self.dimensions().0
         }
+    }
+
+    fn apply_image(&self, image: &Image<Self::Input>) -> Image<Self::Output> {
+        convolve_image(
+            image,
+            |i, j| self.weight(i, j),
+            self.dimensions(),
+            self.center(),
+        )
     }
 }
