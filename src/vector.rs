@@ -209,13 +209,13 @@ impl<const N: usize, T: Copy> SaturatingAdd for Vector<N, T>
 where
     T: SaturatingAdd + Zero,
 {
-    fn saturating_add(&self, other: &Vector<N, T>) -> Self {
+    fn saturating_add(&self, other: &Self) -> Self {
         self.merge(*other, |a, b| a.saturating_add(&b))
     }
 }
 
-impl<const N: usize, T: Copy + Zero + Add<Output = T>> AddAssign<Vector<N, T>> for Vector<N, T> {
-    fn add_assign(&mut self, other: Vector<N, T>) {
+impl<const N: usize, T: Copy + Zero + Add<Output = T>> AddAssign for Vector<N, T> {
+    fn add_assign(&mut self, other: Self) {
         *self = *self + other;
     }
 }
@@ -246,7 +246,7 @@ impl<const N: usize, T: Copy> SaturatingMul for Vector<N, T>
 where
     T: SaturatingMul + Zero,
 {
-    fn saturating_mul(&self, other: &Vector<N, T>) -> Self {
+    fn saturating_mul(&self, other: &Self) -> Self {
         self.merge(*other, |a, b| a.saturating_mul(&b))
     }
 }
@@ -255,7 +255,7 @@ impl<const N: usize, T> Mul<T> for Vector<N, T>
 where
     T: Copy + Mul<Output = T> + Num,
 {
-    type Output = Vector<N, T>;
+    type Output = Self;
 
     fn mul(self, scalar: T) -> Self::Output {
         self.map(|x| x * scalar)
