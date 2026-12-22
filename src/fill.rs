@@ -5,6 +5,7 @@
 //! fills, [`gradient`][crate::gradient] types, and even [`Image`]s for image fills.
 
 use crate::{Image, ImageView, ImageViewMut, OverlayMode, Pixel};
+use std::ops::Range;
 
 pub type BoundingBox<T> = (T, T, T, T);
 
@@ -44,6 +45,13 @@ pub trait Fill<P: Pixel>: Clone {
         image.overlay_pixel_with_mode(x, y, self.get_pixel(x, y), mode);
     }
 
+    /// Plots the fill on a range of pixels in the given row. Pixels outside of the image are ignored.
+    ///
+    /// This is the same as calling [`Self::plot`] on each pixel, but can be faster.
+    fn plot_row(&self, image: &mut ImageViewMut<'_, P>, x: Range<u32>, y: u32, mode: OverlayMode) {
+        plot_each(self, image, x, y, mode);
+    }
+
     /// Plots the fill at the given coordinates on the given image with a custom alpha value.
     fn plot_with_alpha(
         &self,
@@ -54,6 +62,19 @@ pub trait Fill<P: Pixel>: Clone {
         alpha: u8,
     ) {
         image.overlay_pixel_with_alpha(x, y, self.get_pixel(x, y), mode, alpha);
+    }
+}
+
+/// The default implementation of [`Fill::plot_row`], which gets the color of each pixel.
+pub(crate) fn plot_each<P: Pixel>(
+    fill: &impl Fill<P>,
+    image: &mut ImageViewMut<'_, P>,
+    x: Range<u32>,
+    y: u32,
+    mode: OverlayMode,
+) {
+    for (pixel, x) in image.row_range_mut(x.clone(), y).iter_mut().zip(x) {
+        *pixel = pixel.overlay(fill.get_pixel(x, y), mode);
     }
 }
 
@@ -107,6 +128,10 @@ impl<P: Pixel> Fill<P> for SolidFill<P> {
     fn get_pixel(&self, _: u32, _: u32) -> P {
         self.0
     }
+
+    fn plot_row(&self, image: &mut ImageViewMut<'_, P>, x: Range<u32>, y: u32, mode: OverlayMode) {
+        P::overlay_row_with(image.row_range_mut(x, y), self.0, mode);
+    }
 }
 
 /// Represents a fill that pulls pixels from an image.
@@ -138,5 +163,21 @@ impl<'a, P: Pixel> ImageFill<'a, P> {
 impl<P: Pixel> Fill<P> for ImageFill<'_, P> {
     fn get_pixel(&self, x: u32, y: u32) -> P {
         *self.0.get_pixel(x, y).unwrap_or_else(|| self.0.pixel(0, 0))
+    }
+
+    fn plot_row(&self, image: &mut ImageViewMut<'_, P>, x: Range<u32>, y: u32, mode: OverlayMode) {
+        let target = image.row_range_mut(x.clone(), y);
+        let source = self
+            .0
+            .rows()
+            .nth(y as usize)
+            .and_then(|row| row.get(x.start as usize..))
+            .unwrap_or(&[]);
+
+        let (covered, rest) = target.split_at_mut(source.len().min(target.len()));
+        P::overlay_row(covered, source, mode);
+        if !rest.is_empty() {
+            P::overlay_row_with(rest, *self.0.pixel(0, 0), mode);
+        }
     }
 }

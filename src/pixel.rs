@@ -267,6 +267,32 @@ pub trait Pixel: Copy + Clone + Debug + Default + PartialEq + Eq + Hash + MaybeS
         }
     }
 
+    /// Overlays each pixel in a row with the corresponding pixel of another row, abiding by the
+    /// given overlay mode.
+    ///
+    /// This is the same as calling [`Self::overlay`] on each of them, but can be faster.
+    #[inline]
+    fn overlay_row(row: &mut [Self], other: &[Self], mode: OverlayMode) {
+        for (pixel, other) in row.iter_mut().zip(other) {
+            *pixel = pixel.overlay(*other, mode);
+        }
+    }
+
+    /// Overlays every pixel in a row with the same pixel, abiding by the given overlay mode.
+    ///
+    /// This is the same as calling [`Self::overlay`] on each of them, but can be faster.
+    #[inline]
+    fn overlay_row_with(row: &mut [Self], other: Self, mode: OverlayMode) {
+        match mode {
+            OverlayMode::Replace => row.fill(other),
+            OverlayMode::Merge => {
+                for pixel in row {
+                    *pixel = pixel.merge(other);
+                }
+            }
+        }
+    }
+
     /// Creates this pixel from any dynamic pixel, dynamically at runtime. Different from the
     /// From/Into traits.
     #[allow(unused_variables)]
@@ -1057,6 +1083,9 @@ pub struct Rgba {
     pub a: u8,
 }
 
+/// The amount of pixels that are merged at once.
+const MERGE_BLOCK: usize = 32;
+
 impl Pixel for Rgba {
     const COLOR_TYPE: ColorType = ColorType::Rgba;
     const BIT_DEPTH: u8 = 8;
@@ -1156,15 +1185,7 @@ impl Pixel for Rgba {
 
         // Most images are opaque, in which case the result does not have to be divided by its alpha
         if base_a == 255 {
-            let blend = |base: u8, overlay: u8| {
-                div_255(base as u32 * inverse_a + overlay as u32 * overlay_a)
-            };
-            return Self {
-                r: blend(self.r, other.r),
-                g: blend(self.g, other.g),
-                b: blend(self.b, other.b),
-                a: 255,
-            };
+            return self.merge_opaque(other);
         }
         if overlay_a == 0 {
             return self;
@@ -1194,6 +1215,47 @@ impl Pixel for Rgba {
         match mode {
             OverlayMode::Replace => other.with_alpha(alpha),
             OverlayMode::Merge => self.merge_with_alpha(other, alpha),
+        }
+    }
+
+    // Pixels are merged in small blocks, since blocks that are entirely opaque can be vectorized
+    fn overlay_row(row: &mut [Self], other: &[Self], mode: OverlayMode) {
+        let len = row.len().min(other.len());
+        let (row, other) = (&mut row[..len], &other[..len]);
+        if mode == OverlayMode::Replace {
+            row.copy_from_slice(other);
+            return;
+        }
+
+        for (row, other) in row.chunks_mut(MERGE_BLOCK).zip(other.chunks(MERGE_BLOCK)) {
+            if Self::is_opaque(row) {
+                for (pixel, other) in row.iter_mut().zip(other) {
+                    *pixel = pixel.merge_opaque(*other);
+                }
+            } else {
+                for (pixel, other) in row.iter_mut().zip(other) {
+                    *pixel = pixel.merge(*other);
+                }
+            }
+        }
+    }
+
+    fn overlay_row_with(row: &mut [Self], other: Self, mode: OverlayMode) {
+        if mode == OverlayMode::Replace {
+            row.fill(other);
+            return;
+        }
+
+        for row in row.chunks_mut(MERGE_BLOCK) {
+            if Self::is_opaque(row) {
+                for pixel in row {
+                    *pixel = pixel.merge_opaque(other);
+                }
+            } else {
+                for pixel in row {
+                    *pixel = pixel.merge(other);
+                }
+            }
         }
     }
 
@@ -1227,6 +1289,31 @@ impl Rgba {
     #[must_use]
     pub const fn new(r: u8, g: u8, b: u8, a: u8) -> Self {
         Self { r, g, b, a }
+    }
+
+    /// Merges a pixel onto this one, which must be fully opaque.
+    #[allow(clippy::cast_lossless)]
+    #[inline]
+    const fn merge_opaque(self, other: Self) -> Self {
+        // This cannot overflow, and 16-bit integers allow twice as many pixels to be merged at once
+        // compared to `div_255`, which it is otherwise the same as
+        const fn blend(base: u8, overlay: u8, alpha: u16) -> u8 {
+            let sum = base as u16 * (255 - alpha) + overlay as u16 * alpha + 128;
+            ((sum + (sum >> 8)) >> 8) as u8
+        }
+
+        let alpha = other.a as u16;
+        Self {
+            r: blend(self.r, other.r, alpha),
+            g: blend(self.g, other.g, alpha),
+            b: blend(self.b, other.b, alpha),
+            a: 255,
+        }
+    }
+
+    #[inline]
+    fn is_opaque(pixels: &[Self]) -> bool {
+        pixels.iter().fold(255, |alpha, pixel| alpha & pixel.a) == 255
     }
 
     /// Creates an opaque pixel from an RGB pixel.
