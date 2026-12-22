@@ -32,9 +32,19 @@
 
 use crate::{
     draw::Draw, pixel::Alpha, BitPixel, Frame, Image, ImageFormat, Luma, OverlayMode, Paletted,
-    Paletted8, Paste, Pixel, TrueColor,
+    Paletted8, Paste, Pixel, Result, TrueColor,
 };
-use std::{borrow::Cow, num::NonZeroU32, sync::Arc};
+use std::{
+    borrow::Cow,
+    fs::File,
+    io::{BufWriter, Write},
+    num::NonZeroU32,
+    path::Path,
+    sync::Arc,
+};
+
+#[cfg(feature = "resize")]
+use crate::ResizeAlgorithm;
 
 /// The position of a view in the pixels that it borrows.
 #[derive(Copy, Clone)]
@@ -162,6 +172,10 @@ impl<'img, P: Pixel> ImageView<'img, P> {
         self.palette.map(|palette| &**palette)
     }
 
+    pub(crate) const fn palette_arc(&self) -> Option<&'img Arc<[P::Color]>> {
+        self.palette
+    }
+
     /// Returns a reference of the pixel at the given coordinates, but only if it is in the view.
     #[inline]
     #[must_use]
@@ -274,6 +288,76 @@ impl<'img, P: Pixel> ImageView<'img, P> {
             format: self.format,
             overlay: self.overlay,
             palette: None,
+        }
+    }
+
+    /// Resizes this view to the given dimensions using the given resizing algorithm, returning a new
+    /// image.
+    ///
+    /// # Panics
+    /// * `width` or `height` is zero.
+    /// * The image would have more than `u32::MAX` pixels.
+    ///
+    /// # See Also
+    /// * [`Image::resize`] for more information
+    #[must_use]
+    #[cfg(feature = "resize")]
+    pub fn resized(&self, width: u32, height: u32, algorithm: ResizeAlgorithm) -> Image<P> {
+        let new_width = NonZeroU32::new(width).expect("width must be non-zero");
+        let new_height = NonZeroU32::new(height).expect("height must be non-zero");
+
+        Image {
+            width: new_width,
+            height: new_height,
+            data: crate::resize::resize(
+                &self.data(),
+                self.palette(),
+                self.dimensions(),
+                (width, height),
+                algorithm,
+            ),
+            format: self.format,
+            overlay: self.overlay,
+            palette: self.palette.cloned(),
+        }
+    }
+
+    /// Encodes the view with the given encoding and writes it to the given write buffer.
+    ///
+    /// # Errors
+    /// * An error occured during encoding.
+    /// * `UnsupportedFormat`: No encoder is available for the format. Is its cargo feature
+    ///   enabled?
+    pub fn encode(&self, encoding: ImageFormat, dest: impl Write) -> Result<()> {
+        encoding.run_encoder(*self, dest)
+    }
+
+    /// Saves the view with the given encoding to the given path.
+    ///
+    /// # Errors
+    /// * An error occured during encoding.
+    /// * `UnsupportedFormat`: No encoder is available for the format. Is its cargo feature
+    ///   enabled?
+    pub fn save(&self, encoding: ImageFormat, path: impl AsRef<Path>) -> Result<()> {
+        // Some encoders write a few bytes at a time, which is very slow on an unbuffered file.
+        let mut file = BufWriter::new(File::create(path)?);
+        self.encode(encoding, &mut file)?;
+        // Dropping a `BufWriter` ignores errors, so flush explicitly.
+        file.flush()?;
+        Ok(())
+    }
+
+    /// Saves the view to the given path, inferring the encoding from the path/filename extension.
+    ///
+    /// # Errors
+    /// * Could not infer encoding format.
+    /// * An error occured during encoding.
+    /// * `UnsupportedFormat`: No encoder is available for the format. Is its cargo feature
+    ///   enabled?
+    pub fn save_inferred(&self, path: impl AsRef<Path>) -> Result<()> {
+        match ImageFormat::from_path(path.as_ref())? {
+            ImageFormat::Unknown => Err(crate::Error::UnknownEncodingFormat),
+            encoding => self.save(encoding, path),
         }
     }
 }

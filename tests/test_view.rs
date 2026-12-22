@@ -189,3 +189,48 @@ fn test_views_as_sources() {
     image.paste(0, 0, &Frame::from_image(copy));
     assert_eq!(image.pixel(0, 0), source.pixel(1, 1));
 }
+
+#[test]
+fn test_encoding_views() -> ril::Result<()> {
+    fn check<P: Pixel>(image: &Image<P>) -> ril::Result<()> {
+        let view = image.view(3, 1, 12, 9);
+        let copy = view.to_image();
+
+        for format in [
+            ImageFormat::Png,
+            ImageFormat::Gif,
+            ImageFormat::Jpeg,
+            ImageFormat::WebP,
+        ] {
+            let (mut actual, mut expected) = (Vec::new(), Vec::new());
+            view.encode(format, &mut actual)?;
+            copy.encode(format, &mut expected)?;
+            assert_eq!(actual, expected, "{format}");
+        }
+        Ok(())
+    }
+
+    let image = Image::from_fn(17, 11, |x, y| Rgb::new(x as u8 * 9, y as u8 * 9, 0));
+    check(&image)?;
+    check(&image.clone().convert::<Rgba>())?;
+    check(&image.clone().convert::<Luma>())?;
+    check(&Image::<Paletted8<Rgb>>::from(image))
+}
+
+#[test]
+#[cfg(feature = "resize")]
+fn test_resizing_views() {
+    let image = Image::from_fn(17, 11, |x, y| Rgb::new(x as u8 * 9, y as u8 * 9, 0));
+    let view = image.view(3, 1, 12, 9);
+
+    for algorithm in [
+        ResizeAlgorithm::Nearest,
+        ResizeAlgorithm::Bicubic,
+        ResizeAlgorithm::Tile,
+    ] {
+        let resized = view.resized(20, 5, algorithm);
+        assert_eq!(resized.dimensions(), (20, 5));
+        let expected = view.to_image().resized(20, 5, algorithm);
+        assert_eq!(resized.data(), expected.data());
+    }
+}

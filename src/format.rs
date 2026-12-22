@@ -3,7 +3,7 @@ use crate::{
         Error::{InvalidExtension, UnsupportedFormat},
         Result,
     },
-    FrameIterator, Image, Pixel,
+    FrameIterator, Image, ImageView, Pixel,
 };
 use std::{
     ffi::OsStr,
@@ -144,7 +144,7 @@ impl ImageFormat {
         }
     }
 
-    /// Encodes the `Image` into raw bytes.
+    /// Encodes the `Image`, or a view of one, into raw bytes.
     ///
     /// # Errors
     /// * An error occured while encoding.
@@ -154,7 +154,11 @@ impl ImageFormat {
         not(any(feature = "png", feature = "gif", feature = "jpeg", feature = "webp")),
         allow(unused_variables, unreachable_code)
     )]
-    pub fn run_encoder<P: Pixel>(&self, image: &Image<P>, dest: impl Write) -> Result<()> {
+    pub fn run_encoder<'img, P: Pixel + 'img>(
+        &self,
+        image: impl Into<ImageView<'img, P>>,
+        dest: impl Write,
+    ) -> Result<()> {
         match self {
             #[cfg(feature = "png")]
             Self::Png => png::PngEncoder::encode_static(image, dest),
