@@ -561,7 +561,7 @@ impl<'a, P: Pixel> TextLayout<'a, P> {
         self.inner.append(
             &self.fonts,
             &TextStyle::with_user_data(
-                &segment.text,
+                segment.text,
                 segment.size,
                 self.fonts.len() - 1,
                 (segment.fill, segment.overlay),

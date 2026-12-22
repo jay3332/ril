@@ -849,7 +849,7 @@ impl Rgb {
             hex.to_string()
         };
 
-        let err = |_| InvalidHexCode(hex.to_string());
+        let err = |_| InvalidHexCode(hex.clone());
 
         Ok(Self {
             r: u8::from_str_radix(&hex[0..2], 16).map_err(err)?,
@@ -1121,7 +1121,7 @@ impl Rgba {
                     hex.to_string()
                 };
 
-                let err = |_| InvalidHexCode(hex.to_string());
+                let err = |_| InvalidHexCode(hex.clone());
 
                 Ok(Self {
                     r: u8::from_str_radix(&hex[0..2], 16).map_err(err)?,
@@ -1834,7 +1834,9 @@ impl<C: TrueColor> Pixel for Paletted8<C> {
     /// takes 256 operations rather than 8.3 million, and the index buffer is never touched.
     fn map_colors_in_place(image: &mut Image<Self>, mut f: impl FnMut(C) -> C) {
         if let Some(palette) = image.palette_mut() {
-            palette.iter_mut().for_each(|color| *color = f(*color));
+            for color in palette {
+                *color = f(*color);
+            }
         }
     }
 
