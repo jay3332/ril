@@ -1,54 +1,61 @@
 use super::ColorType;
 use crate::{
+    codec::{
+        deflate::Level,
+        png::{Color, Filter, FrameControl, Header, PngReader, PngWriter},
+    },
     encode::{self, Decoder, Encoder, FrameIterator},
-    pixel::{pixels_from_bytes, pixels_from_indices},
+    pixel::{pixels_from_indices, pixels_from_vec},
     DisposalMethod, Dynamic, Error, Frame, Image, ImageFormat, ImageView, LoopCount, Pixel, Rgb,
     Rgba,
 };
 
-pub use png::{AdaptiveFilterType, Compression, FilterType};
 use std::{
-    borrow::Cow,
     io::{Read, Write},
     marker::PhantomData,
     sync::Arc,
     time::Duration,
 };
 
-impl From<png::ColorType> for ColorType {
-    #[allow(clippy::enum_glob_use)]
-    fn from(value: png::ColorType) -> Self {
-        use png::ColorType::*;
-
-        match value {
-            Grayscale => Self::Luma,
-            GrayscaleAlpha => Self::LumaA,
-            Rgb => Self::Rgb,
-            Rgba => Self::Rgba,
-            Indexed => Self::PaletteRgb,
-        }
-    }
+/// How much effort is put into making PNGs smaller. None of these affect the quality of the image.
+#[derive(Copy, Clone, Debug, Default, PartialEq, Eq, Hash)]
+pub enum Compression {
+    /// Does not compress the image at all.
+    None,
+    /// Compresses the image as fast as possible. Photos are only slightly larger than with
+    /// [`Self::Balanced`], while other images can end up up to 1.5 times as large.
+    #[default]
+    Fast,
+    /// A balance between the size and how long it takes to encode the image.
+    Balanced,
+    /// Makes the image as small as possible, which takes a lot longer.
+    Best,
 }
 
-#[allow(clippy::enum_glob_use)]
-const fn get_png_color_type(src: ColorType) -> png::ColorType {
-    use png::ColorType::*;
-
-    match src {
-        ColorType::Luma => Grayscale,
-        ColorType::LumaA => GrayscaleAlpha,
-        ColorType::Rgb => Rgb,
-        ColorType::Rgba => Rgba,
-        ColorType::PaletteRgb | ColorType::PaletteRgba => Indexed,
-        ColorType::Dynamic => unreachable!(),
-    }
+/// The filter that is applied to each row of a PNG before compressing it, which makes it easier to
+/// compress.
+#[derive(Copy, Clone, Debug, Default, PartialEq, Eq, Hash)]
+pub enum FilterType {
+    /// Does not filter anything, which works well for images with only a few colors.
+    NoFilter,
+    /// Stores the difference to the pixel on the left.
+    Sub,
+    /// Stores the difference to the pixel above.
+    Up,
+    /// Stores the difference to the average of the pixels on the left and above.
+    Avg,
+    /// Stores the difference to the pixel on the left, above, or above that one on the left, depending on
+    /// which one should be the most similar.
+    Paeth,
+    /// Chooses the best filter for each row. For paletted images this is the same as [`Self::NoFilter`],
+    /// since the difference between two indices does not mean anything.
+    #[default]
+    Adaptive,
 }
 
 /// PNG configuration options for [`PngEncoder`].
-#[derive(Copy, Clone, Debug, Default)]
+#[derive(Copy, Clone, Debug, Default, PartialEq, Eq, Hash)]
 pub struct PngEncoderOptions {
-    /// The adaptive filter type to use.
-    pub adaptive_filter: AdaptiveFilterType,
     /// The filter type to use.
     pub filter: FilterType,
     /// The compression to use.
@@ -56,21 +63,14 @@ pub struct PngEncoderOptions {
 }
 
 impl PngEncoderOptions {
-    /// Creates a new set of options with the default settings.
+    /// Creates a new set of options with the default settings, which are
+    /// [`FilterType::Adaptive`] and [`Compression::Fast`].
     #[must_use]
     pub const fn new() -> Self {
         Self {
-            adaptive_filter: AdaptiveFilterType::NonAdaptive,
-            filter: FilterType::Sub,
-            compression: Compression::Default,
+            filter: FilterType::Adaptive,
+            compression: Compression::Fast,
         }
-    }
-
-    /// Sets the adaptive filter type to use.
-    #[must_use]
-    pub const fn with_adaptive_filter(mut self, value: AdaptiveFilterType) -> Self {
-        self.adaptive_filter = value;
-        self
     }
 
     /// Sets the filter type to use.
@@ -88,19 +88,19 @@ impl PngEncoderOptions {
     }
 }
 
-/// A PNG encoder interface around [`png::Encoder`].
+/// Encodes PNG images and animations.
 ///
 /// # Note
 /// You **must** anticipate the frame and loop counts of the sequence with
 /// [`crate::EncoderMetadata::with_sequence`] before calling [`PngEncoder::add_frame`].
 /// See [`Encoder#anticipating-frame-and-loop-counts`] for more information.
 pub struct PngEncoder<P: Pixel, W: Write> {
-    writer: png::Writer<W>,
+    dest: W,
+    writer: PngWriter,
     dimensions: (u32, u32),
     palette: Option<Arc<[P::Color]>>,
-    animated: bool,
-    first_frame: bool,
-    _marker: PhantomData<P>,
+    /// The amount of frames of an animation.
+    frame_count: Option<u32>,
 }
 
 /// Packs single-bit pixels into bytes. Rows always start at a new byte.
@@ -116,81 +116,96 @@ fn pack_bits<P: Pixel>(image: ImageView<'_, P>) -> Vec<u8> {
         .collect()
 }
 
-/// Expands samples that are smaller than a byte so that every sample takes up a byte.
-fn unpack_samples<'a>(buffer: &'a [u8], output: &png::OutputInfo) -> Cow<'a, [u8]> {
-    let depth = output.bit_depth as usize;
-    if depth >= 8 {
-        return Cow::Borrowed(buffer);
-    }
-
-    // Only grayscale and indexed images can have a depth of less than 8, and both have one channel
-    let mask = (1 << depth) - 1;
-    buffer
-        .chunks_exact(output.line_size)
-        .flat_map(|row| {
-            (0..output.width as usize).map(move |x| {
-                let bit = x * depth;
-                (row[bit / 8] >> (8 - depth - bit % 8)) & mask
-            })
-        })
-        .collect()
-}
-
 impl<P: Pixel, W: Write> Encoder<P, W> for PngEncoder<P, W> {
     type Config = PngEncoderOptions;
 
     fn new(
-        dest: W,
+        mut dest: W,
         metadata: impl encode::HasEncoderMetadata<Self::Config, P>,
     ) -> crate::Result<Self> {
-        let mut encoder = png::Encoder::new(dest, metadata.width(), metadata.height());
-        encoder.set_color(get_png_color_type(metadata.color_type()));
-        encoder.set_depth(png::BitDepth::from_u8(metadata.bit_depth()).unwrap());
-
-        match metadata.color_type() {
-            ColorType::PaletteRgb => {
-                let pal = metadata.palette().expect("no palette for paletted image?");
-                // PLTE entries are always 3 bytes, so the palette color type is normalized to RGB
-                // rather than written out in its own representation.
-                encoder.set_palette(
-                    pal.iter()
-                        .map(Pixel::as_rgb)
-                        .flat_map(|p| p.as_bytes())
-                        .collect::<Cow<_>>(),
-                );
-            }
-            ColorType::PaletteRgba => {
-                let pal = metadata.palette().expect("no palette for paletted image?");
-                encoder.set_palette(
-                    pal.iter()
-                        .map(Pixel::as_rgb)
-                        .flat_map(|p| p.as_bytes())
-                        .collect::<Cow<_>>(),
-                );
-                encoder.set_trns(pal.iter().map(|p| p.as_rgba().a).collect::<Cow<_>>());
-            }
-            _ => (),
-        }
-
-        if let Some((len, loops)) = metadata.sequence() {
-            encoder.set_animated(len as _, loops.count_or_zero())?;
-        }
-
+        let color = match metadata.color_type() {
+            ColorType::Luma => Color::Luma,
+            ColorType::LumaA => Color::LumaA,
+            ColorType::Rgb => Color::Rgb,
+            ColorType::Rgba => Color::Rgba,
+            ColorType::PaletteRgb | ColorType::PaletteRgba => Color::Indexed,
+            ColorType::Dynamic => return Err(Error::UnsupportedColorType),
+        };
         let dimensions = (metadata.width(), metadata.height());
-        let palette = metadata.palette().map(Arc::from);
-        let animated = metadata.sequence().is_some();
+        let header = Header {
+            width: dimensions.0,
+            height: dimensions.1,
+            color,
+            depth: metadata.bit_depth(),
+            interlaced: false,
+        };
+        if header.width == 0 || header.height == 0 {
+            return Err(Error::EmptyImageError);
+        }
+
+        let palette = metadata.palette().map(Arc::<[P::Color]>::from);
+        let colors = if color == Color::Indexed {
+            let palette = palette.as_deref().expect("no palette for paletted image?");
+            let has_alpha = metadata.color_type() == ColorType::PaletteRgba;
+            // PLTE entries are always 3 bytes, so the palette color type is normalized to RGB
+            // rather than written out in its own representation.
+            let colors = palette.iter().flat_map(|p| p.as_rgb().as_bytes());
+            let alpha =
+                has_alpha.then(|| palette.iter().map(|p| p.as_rgba().a).collect::<Vec<_>>());
+            Some((colors.collect::<Vec<_>>(), alpha))
+        } else {
+            None
+        };
+
+        let sequence = metadata.sequence();
+        let animation = sequence.map(|(len, loops)| (len as u32, loops.count_or_zero()));
+        if animation.is_some_and(|(len, _)| len == 0) {
+            return Err(Error::EmptyImageError);
+        }
+
         let config = metadata.config();
-        encoder.set_adaptive_filter(config.adaptive_filter);
-        encoder.set_filter(config.filter);
-        encoder.set_compression(config.compression);
+        let is_simple = color == Color::Indexed || header.depth < 8;
+        let level = match config.compression {
+            Compression::None => Level::Stored,
+            Compression::Fast if !is_simple => Level::Fast,
+            Compression::Fast => Level::Matches {
+                depth: 8,
+                good_length: 32,
+            },
+            Compression::Balanced => Level::Matches {
+                depth: 24,
+                good_length: 64,
+            },
+            Compression::Best => Level::Matches {
+                depth: 512,
+                good_length: 258,
+            },
+        };
+        let filter = match config.filter {
+            // There is no point in filtering anything that is not compressed
+            _ if config.compression == Compression::None => Filter::None,
+            FilterType::Adaptive if is_simple => Filter::None,
+            FilterType::NoFilter => Filter::None,
+            FilterType::Sub => Filter::Sub,
+            FilterType::Up => Filter::Up,
+            FilterType::Avg => Filter::Average,
+            FilterType::Paeth => Filter::Paeth,
+            FilterType::Adaptive => Filter::Adaptive,
+        };
+
+        let mut out = Vec::new();
+        let colors = colors
+            .as_ref()
+            .map(|(colors, alpha)| (&colors[..], alpha.as_deref()));
+        let writer = PngWriter::new(header, colors, animation, level, filter, &mut out);
+        dest.write_all(&out)?;
 
         Ok(Self {
-            writer: encoder.write_header()?,
+            dest,
+            writer,
             dimensions,
             palette,
-            animated,
-            first_frame: true,
-            _marker: PhantomData,
+            frame_count: animation.map(|(len, _)| len),
         })
     }
 
@@ -199,11 +214,24 @@ impl<P: Pixel, W: Write> Encoder<P, W> for PngEncoder<P, W> {
         let (width, height) = image.dimensions();
         let (x, y) = frame.offset();
 
-        if self.first_frame && ((width, height) != self.dimensions || (x, y) != (0, 0)) {
+        let is_first = self.writer.frames() == 0;
+        if is_first && ((width, height) != self.dimensions || (x, y) != (0, 0)) {
             return Err(Error::EncodingError(format!(
                 "the first frame of a PNG must cover the whole {}x{} canvas",
                 self.dimensions.0, self.dimensions.1,
             )));
+        }
+        if self.writer.frames() >= self.frame_count.unwrap_or(1) {
+            return Err(Error::EncodingError(
+                "PNG has more frames than specified by its metadata".to_string(),
+            ));
+        }
+        let fits =
+            |offset: u32, len: u32, max: u32| offset.checked_add(len).is_some_and(|end| end <= max);
+        if !fits(x, width, self.dimensions.0) || !fits(y, height, self.dimensions.1) {
+            return Err(Error::EncodingError(
+                "frames of a PNG cannot be outside of the canvas".to_string(),
+            ));
         }
         // There is only one palette in the file, and it has already been written.
         if P::COLOR_TYPE.is_paletted() {
@@ -217,48 +245,51 @@ impl<P: Pixel, W: Write> Encoder<P, W> for PngEncoder<P, W> {
             }
         }
 
-        if self.animated {
-            // These persist across frames. The position has to be reset first, as the dimensions
-            // are validated against the current position.
-            self.writer.reset_frame_position()?;
-            self.writer.set_frame_dimension(width, height)?;
-            self.writer.set_frame_position(x, y)?;
-        }
-
+        let control = self.frame_count.map(|_| FrameControl {
+            width,
+            height,
+            x,
+            y,
+            delay: frame.delay().map_or((0, 1000), |delay| {
+                u16::try_from(delay.as_millis()).map_or_else(
+                    // Too long for millisecond precision
+                    |_| (delay.as_secs().try_into().unwrap_or(u16::MAX), 1),
+                    |millis| (millis, 1000),
+                )
+            }),
+            dispose: match frame.disposal() {
+                None | Some(DisposalMethod::None) => 0,
+                Some(DisposalMethod::Background) => 1,
+                Some(DisposalMethod::Previous) => 2,
+            },
+        });
         let data = if P::BIT_DEPTH == 1 {
             pack_bits(image).into()
         } else {
             image.bytes()
         };
 
-        if let Some(delay) = frame.delay() {
-            let (numerator, denominator) = u16::try_from(delay.as_millis()).map_or_else(
-                // Too long for millisecond precision
-                |_| (delay.as_secs().try_into().unwrap_or(u16::MAX), 1),
-                |millis| (millis, 1000),
-            );
-            self.writer.set_frame_delay(numerator, denominator)?;
-        }
-        if let Some(disposal) = frame.disposal() {
-            self.writer.set_dispose_op(match disposal {
-                DisposalMethod::None => png::DisposeOp::None,
-                DisposalMethod::Background => png::DisposeOp::Background,
-                DisposalMethod::Previous => png::DisposeOp::Previous,
-            })?;
-        }
-
-        self.writer.write_image_data(&data)?;
-        self.first_frame = false;
+        let mut out = Vec::with_capacity(data.len() / 2);
+        self.writer.write_frame(&data, control, &mut out);
+        self.dest.write_all(&out)?;
         Ok(())
     }
 
-    fn finish(self) -> crate::Result<()> {
-        self.writer.finish()?;
+    fn finish(mut self) -> crate::Result<()> {
+        if self.writer.frames() < self.frame_count.unwrap_or(1) {
+            return Err(Error::EncodingError(
+                "PNG has less frames than specified by its metadata".to_string(),
+            ));
+        }
+        let mut out = Vec::new();
+        PngWriter::finish(&mut out);
+        self.dest.write_all(&out)?;
+        self.dest.flush()?;
         Ok(())
     }
 }
 
-/// A PNG decoder interface around [`png::Decoder`].
+/// Decodes PNG images and animations.
 pub struct PngDecoder<P: Pixel, R: Read> {
     _marker: PhantomData<(P, R)>,
 }
@@ -272,65 +303,55 @@ impl<P: Pixel, R: Read> PngDecoder<P, R> {
         }
     }
 
-    fn prepare(stream: R) -> crate::Result<png::Reader<R>> {
-        let decoder = png::Decoder::new(stream);
-        decoder.read_info().map_err(Into::into)
+    fn prepare(mut stream: R) -> crate::Result<PngReader<Vec<u8>>> {
+        let mut data = Vec::new();
+        stream.read_to_end(&mut data)?;
+        PngReader::new(data).map_err(decoding_error)
     }
 }
 
-#[allow(clippy::type_complexity)]
-fn read_data<P: Pixel>(
-    buffer: &[u8],
-    info: &png::Info,
-    output: &png::OutputInfo,
-) -> crate::Result<(Vec<P>, Option<Arc<[P::Color]>>)> {
-    let color_type: ColorType = info.color_type.into();
-    let bit_depth = info.bit_depth as u8;
+fn decoding_error(message: &str) -> Error {
+    Error::DecodingError(message.to_string())
+}
 
-    let palette = info.palette.as_deref().map(|pal| {
-        let pal = pal
-            .chunks_exact(3)
-            .map(|p| (p[0], p[1], p[2]))
-            .collect::<Vec<_>>();
+/// Turns the samples of an image into pixels.
+fn create_image<P: Pixel>(
+    reader: &PngReader<Vec<u8>>,
+    (width, height): (u32, u32),
+    samples: Vec<u8>,
+) -> crate::Result<Image<P>> {
+    let palette = reader.palette.as_deref().map(|palette| {
+        // The transparency chunk may be shorter than the palette, the rest is opaque
+        let alpha = reader.transparency.as_deref().unwrap_or_default();
+        let alpha = alpha.iter().copied().chain(std::iter::repeat(255));
 
-        let pal = if let Some(trns) = info.trns.as_deref() {
-            // The transparency chunk may be shorter than the palette, the rest is opaque
-            pal.into_iter()
-                .zip(trns.iter().copied().chain(std::iter::repeat(255)))
-                .map(|((r, g, b), a)| PaletteRepr::Rgba(r, g, b, a))
-                .collect::<Vec<_>>()
-        } else {
-            pal.into_iter()
-                .map(|(r, g, b)| PaletteRepr::Rgb(r, g, b))
-                .collect()
-        };
-
-        pal.into_iter()
-            .map(|p| match p {
-                PaletteRepr::Rgb(r, g, b) => Dynamic::Rgb(Rgb::new(r, g, b)),
-                PaletteRepr::Rgba(r, g, b, a) => Dynamic::Rgba(Rgba::new(r, g, b, a)),
+        let colors = palette.chunks_exact(3).zip(alpha).map(|(color, a)| {
+            let (r, g, b) = (color[0], color[1], color[2]);
+            P::Color::from_dynamic(if reader.transparency.is_some() {
+                Dynamic::Rgba(Rgba::new(r, g, b, a))
+            } else {
+                Dynamic::Rgb(Rgb::new(r, g, b))
             })
-            .map(P::Color::from_dynamic)
-            .collect::<Arc<[_]>>()
+        });
+        colors.collect::<Arc<[_]>>()
     });
 
-    // The buffer is sized for the whole canvas, but this frame could be smaller
-    let samples = unpack_samples(&buffer[..output.buffer_size()], output);
+    let color_type = match reader.header.color {
+        Color::Luma => ColorType::Luma,
+        Color::LumaA => ColorType::LumaA,
+        Color::Rgb => ColorType::Rgb,
+        Color::Rgba => ColorType::Rgba,
+        Color::Indexed => ColorType::PaletteRgb,
+    };
     // True color images can suggest a palette, but their samples are not indices
     let data = match palette.as_deref() {
         Some(palette) if color_type.is_paletted() => pixels_from_indices(palette, &samples)?,
         _ if color_type.is_paletted() || P::COLOR_TYPE.is_paletted() => {
             return Err(Error::UnsupportedColorType)
         }
-        _ => pixels_from_bytes(color_type, bit_depth, info.bytes_per_pixel(), &samples)?,
+        _ => pixels_from_vec(color_type, reader.header.depth, samples)?,
     };
-
-    Ok((data, palette))
-}
-
-enum PaletteRepr {
-    Rgb(u8, u8, u8),
-    Rgba(u8, u8, u8, u8),
+    Image::from_decoded(width, height, data, ImageFormat::Png, palette)
 }
 
 impl<P: Pixel, R: Read> Decoder<P, R> for PngDecoder<P, R> {
@@ -338,21 +359,15 @@ impl<P: Pixel, R: Read> Decoder<P, R> for PngDecoder<P, R> {
 
     fn decode(&mut self, stream: R) -> crate::Result<Image<P>> {
         let mut reader = Self::prepare(stream)?;
-
-        // Here we are decoding a single image, so only capture the first frame:
-        let buffer = &mut vec![0; reader.output_buffer_size()];
-        let output = reader.next_frame(buffer)?;
-        let (data, palette) = read_data(buffer, reader.info(), &output)?;
-
-        Image::from_decoded(output.width, output.height, data, ImageFormat::Png, palette)
+        let samples = reader.read_image().map_err(decoding_error)?;
+        let dimensions = (reader.header.width, reader.header.height);
+        create_image(&reader, dimensions, samples)
     }
 
     fn decode_sequence(&mut self, stream: R) -> crate::Result<Self::Sequence> {
-        let reader = Self::prepare(stream)?;
-
         Ok(ApngFrameIterator {
             seq: 0,
-            reader,
+            reader: Self::prepare(stream)?,
             _marker: PhantomData,
         })
     }
@@ -366,34 +381,47 @@ impl<P: Pixel, R: Read> Default for PngDecoder<P, R> {
 
 pub struct ApngFrameIterator<P: Pixel, R: Read> {
     seq: u32,
-    reader: png::Reader<R>,
-    _marker: PhantomData<P>,
+    reader: PngReader<Vec<u8>>,
+    _marker: PhantomData<(P, R)>,
 }
 
 impl<P: Pixel, R: Read> ApngFrameIterator<P, R> {
-    fn info(&self) -> &png::Info<'_> {
-        self.reader.info()
-    }
+    fn next_frame(&mut self) -> crate::Result<Frame<P>> {
+        if self.reader.animation.is_none() {
+            let samples = self.reader.read_image().map_err(decoding_error)?;
+            let dimensions = (self.reader.header.width, self.reader.header.height);
+            return create_image(&self.reader, dimensions, samples).map(Frame::from_image);
+        }
 
-    #[allow(clippy::type_complexity)]
-    fn next_frame(&mut self) -> crate::Result<(Vec<P>, Option<Arc<[P::Color]>>, png::OutputInfo)> {
-        let buffer = &mut vec![0; self.reader.output_buffer_size()];
-        let info = self.reader.next_frame(buffer)?;
-        let (data, palette) = read_data(buffer, self.info(), &info)?;
-
-        Ok((data, palette, info))
+        let (control, samples) = self.reader.read_frame().map_err(decoding_error)?;
+        let image = create_image(&self.reader, (control.width, control.height), samples)?;
+        // The specification defines a denominator of 0 as 100
+        let (numerator, denominator) = match control.delay {
+            (numerator, 0) => (numerator, 100),
+            delay => delay,
+        };
+        Ok(Frame::from_image(image)
+            .with_offset(control.x, control.y)
+            .with_delay(Duration::from_secs_f64(
+                f64::from(numerator) / f64::from(denominator),
+            ))
+            .with_disposal(match control.dispose {
+                1 => DisposalMethod::Background,
+                2 => DisposalMethod::Previous,
+                _ => DisposalMethod::None,
+            }))
     }
 }
 
 impl<P: Pixel, R: Read> FrameIterator<P> for ApngFrameIterator<P, R> {
     fn len(&self) -> u32 {
-        self.info().animation_control.map_or(1, |a| a.num_frames)
+        self.reader.animation.map_or(1, |(count, _)| count)
     }
 
     fn loop_count(&self) -> LoopCount {
-        match self.info().animation_control.map(|a| a.num_plays) {
-            Some(0) | None => LoopCount::Infinite,
-            Some(n) => LoopCount::Exactly(n),
+        match self.reader.animation {
+            Some((_, 0)) | None => LoopCount::Infinite,
+            Some((_, count)) => LoopCount::Exactly(count),
         }
     }
 }
@@ -405,47 +433,14 @@ impl<P: Pixel, R: Read> Iterator for ApngFrameIterator<P, R> {
         if self.seq >= self.len() {
             return None;
         }
-
-        let (data, palette, output_info) = match self.next_frame() {
-            Ok(o) => o,
-            Err(e) => {
-                // The decoder cannot recover from errors, so stop instead of failing forever
-                self.seq = self.len();
-                return Some(Err(e));
-            }
-        };
-
-        let inner = match Image::from_decoded(
-            output_info.width,
-            output_info.height,
-            data,
-            ImageFormat::Png,
-            palette,
-        ) {
-            Ok(image) => image,
-            Err(e) => return Some(Err(e)),
-        };
-
         self.seq += 1;
-        let fc = self.info().frame_control();
 
-        let (x, y) = fc.map_or((0, 0), |f| (f.x_offset, f.y_offset));
-
-        Some(Ok(Frame::from_image(inner)
-            .with_offset(x, y)
-            .with_delay(fc.map_or_else(Duration::default, |f| {
-                // The specification defines a denominator of 0 as 100
-                let denominator = if f.delay_den == 0 { 100 } else { f.delay_den };
-                Duration::from_secs_f64(f64::from(f.delay_num) / f64::from(denominator))
-            }))
-            .with_disposal(fc.map_or_else(
-                DisposalMethod::default,
-                |f| match f.dispose_op {
-                    png::DisposeOp::None => DisposalMethod::None,
-                    png::DisposeOp::Background => DisposalMethod::Background,
-                    png::DisposeOp::Previous => DisposalMethod::Previous,
-                },
-            ))))
+        let frame = self.next_frame();
+        if frame.is_err() {
+            // The decoder cannot recover from errors, so stop instead of failing forever
+            self.seq = self.len();
+        }
+        Some(frame)
     }
 
     fn size_hint(&self) -> (usize, Option<usize>) {
