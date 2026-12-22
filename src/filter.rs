@@ -392,6 +392,7 @@ where
     /// This filter averages the pixel values in a square region around each pixel to calculate
     /// output pixels.
     #[must_use]
+    #[allow(clippy::missing_panics_doc)] // floats can always be created from a `usize`
     pub fn box_blur() -> Self
     where
         E: ConstOne + Float + FromPrimitive,
@@ -502,6 +503,11 @@ where
     E: Float + Copy,
 {
     /// Creates a new dynamic convolution filter with the given kernel.
+    ///
+    /// # Panics
+    /// * `kernel` is empty.
+    /// * `width` is zero.
+    /// * The length of `kernel` is not a multiple of `width`.
     #[must_use]
     pub fn new(kernel: Vec<E>, width: usize) -> Self {
         assert!(!kernel.is_empty(), "Kernel cannot be empty");
