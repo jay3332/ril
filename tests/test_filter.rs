@@ -54,3 +54,24 @@ fn test_dynamic_convolution_with_non_square_kernel() {
     assert_eq!(shifted.pixel(2, 1), &Luma::new(11));
     assert_eq!(shifted.pixel(0, 2), &Luma::new(2), "edges are extended");
 }
+
+#[test]
+fn test_convolving_images_matches_convolving_pixels() {
+    fn check(filter: &impl ril::filter::Filter<Input = Rgb, Output = Rgb>, image: &Image<Rgb>) {
+        let expected = Image::from_fn(image.width(), image.height(), |x, y| {
+            filter.apply_pixel(image, x, y, *image.pixel(x, y))
+        });
+        assert_eq!(filter.apply_image(image).data(), expected.data());
+    }
+
+    // Includes images that are smaller than the kernel
+    for (width, height) in [(1, 1), (2, 9), (9, 2), (23, 17)] {
+        let image = Image::from_fn(width, height, |x, y| {
+            Rgb::new((x * 37 + y * 11) as u8, (x * y * 5) as u8, (x ^ y) as u8)
+        });
+
+        check(&Convolution::<5, 3, 3, Rgb>::box_blur(), &image);
+        let kernel = (0..20).map(|i| f64::from(i) / 40.0 - 0.2).collect();
+        check(&DynamicConvolution::<3, Rgb>::new(kernel, 4), &image);
+    }
+}
