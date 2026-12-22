@@ -36,7 +36,51 @@ Versions prior to v0.7 are not tagged/released on GitHub.
   copies on write, so a mutation through one clone never disturbs the others.
   `EncoderMetadata::palette` is likewise an `Arc<[P::Color]>`.
 
-### Additions
+- `Image::data` is no longer a public field, as changing its length could cause encoders to read out
+  of bounds. Use `Image::data`, `Image::data_mut`, and `Image::into_data` instead.
+  - `Image::map_data` now panics if the length of the data changes.
+  - `Image::crop` and `Image::cropped` now panic if the bounding box is outside of the image.
+  - Constructing an image from no pixels, or one with more than `u32::MAX` pixels, now panics.
+
+- Using an image format that is not supported or enabled now returns `Error::UnsupportedFormat`
+  instead of panicking.
+
+- `ImageSequence::from_read_inferred` no longer requires the reader to implement `Write`.
+
+- `FrameIterator::loop_count` now returns the actual loop count for GIFs, rather than always
+  `LoopCount::Infinite`. GIFs which do not specify one are only played once.
+
+- `DynamicConvolution::dimensions` now returns `(height, width)`, consistent with the other methods.
+
+- The minimum supported Rust version is now v1.75.0.
+
+- Rename the `L` pixel type to `Luma`
+  - `ril::pixel::L` is now `ril::pixel::Luma`
+  - `ril::pixel::Dynamic::L` is now `ril::pixel::Dynamic::Luma`
+  - `ril::encodings::PixelType::L` is now `ril::encodings::PixelType::Luma`
+  - `ril::encodings::PixelType::LA` is now `ril::encodings::PixelType::LumaA`
+
+- Rename `from_reader[_inferred]` methods to `from_read[_inferred]`
+  - `ril::Image::from_reader` is now `ril::Image::from_read`
+  - `ril::Image::from_reader_inferred` is now `ril::Image::from_read_inferred`
+  - `ril::ImageSequence::from_reader` is now `ril::ImageSequence::from_read`
+  - `ril::ImageSequence::from_reader_inferred` is now `ril::ImageSequence::from_read_inferred`
+  - `ril::Font::from_reader` is now `ril::Font::from_read`
+
+- Combine `TextSegment::with_wrap` and `TextSegment::with_width` into just `TextSegment::with_wrap(max_width, wrap_style)`, \
+  and combine `TextLayout::with_wrap` and `TextLayout::with_width` into just `TextLayout::with_wrap(max_width, wrap_style)`
+  - The two properties were only useful when both were specified, so they were combined into one function
+
+- `TextSegment` now has two lifetime generics: `TextSegment<'font, 'text, P>`.
+  - This is such that the text itself can be represented as a `&'text str`, removing the need to reallocate and clone
+    the rendered string. 
+    - *This also has the added benefit of making `TextSegment::new` a `const fn` (though font loading cannot be `const`, so this isn't a huge deal)*
+  - `TextSegment::new`, `TextLayout::push_basic_text`, and `TextLayout::with_basic_text`
+    now takes a `&str` as the text parameter rather than an `impl AsRef<str>`. \
+    For example, if you used to pass in a `String` into one of these methods, you must now explicitly 
+    convert into a `&str` (e.g. use the `Deref` trait: `&text == &*text`)
+
+### New Features
 
 - Pure per-pixel color operations are now palette-native: `invert`, `brighten`, `darken`, and
   `hue_rotate` rewrite a paletted image's palette and leave its index buffer untouched. This is
@@ -68,40 +112,10 @@ Versions prior to v0.7 are not tagged/released on GitHub.
     a global color table across every frame of an animation stores one palette rather than one per
     frame, and `shares_palette_with` is an `O(1)` pointer comparison.
 
-### Fixes
-
-- The PNG encoder wrote palette entries in the palette color type's own representation, which
-  produced a corrupt `PLTE` chunk for any palette whose color was not 3 bytes wide. Entries are now
-  normalized to RGB triples.
-
-- Rename the `L` pixel type to `Luma`
-  - `ril::pixel::L` is now `ril::pixel::Luma`
-  - `ril::pixel::Dynamic::L` is now `ril::pixel::Dynamic::Luma`
-  - `ril::encodings::PixelType::L` is now `ril::encodings::PixelType::Luma`
-  - `ril::encodings::PixelType::LA` is now `ril::encodings::PixelType::LumaA`
-
-- Rename `from_reader[_inferred]` methods to `from_read[_inferred]`
-  - `ril::Image::from_reader` is now `ril::Image::from_read`
-  - `ril::Image::from_reader_inferred` is now `ril::Image::from_read_inferred`
-  - `ril::ImageSequence::from_reader` is now `ril::ImageSequence::from_read`
-  - `ril::ImageSequence::from_reader_inferred` is now `ril::ImageSequence::from_read_inferred`
-  - `ril::Font::from_reader` is now `ril::Font::from_read`
-
-- Combine `TextSegment::with_wrap` and `TextSegment::with_width` into just `TextSegment::with_wrap(max_width, wrap_style)`, \
-  and combine `TextLayout::with_wrap` and `TextLayout::with_width` into just `TextLayout::with_wrap(max_width, wrap_style)`
-  - The two properties were only useful when both were specified, so they were combined into one function
-
-- `TextSegment` now has two lifetime generics: `TextSegment<'font, 'text, P>`.
-  - This is such that the text itself can be represented as a `&'text str`, removing the need to reallocate and clone
-    the rendered string. 
-    - *This also has the added benefit of making `TextSegment::new` a `const fn` (though font loading cannot be `const`, so this isn't a huge deal)*
-  - `TextSegment::new`, `TextLayout::push_basic_text`, and `TextLayout::with_basic_text`
-    now takes a `&str` as the text parameter rather than an `impl AsRef<str>`. \
-    For example, if you used to pass in a `String` into one of these methods, you must now explicitly 
-    convert into a `&str` (e.g. use the `Deref` trait: `&text == &*text`)
-
-### New Features
-
+- Add an experimental `ril::filter` module, with `Convolution` and `DynamicConvolution` filters
+- Add `Frame::offset`, `Frame::set_offset`, and `Frame::with_offset`, which are the position of a frame on the canvas
+  of the animation ([#40](https://github.com/jay3332/ril/issues/40))
+  - This is supported by the GIF, PNG, and WebP encoders and decoders
 - Add preset color constants (`ril::colors`)
   - Includes all colors in the list of X11/CSS3 color names
 - Add `PngEncoderOptions::new`
@@ -115,6 +129,27 @@ Versions prior to v0.7 are not tagged/released on GitHub.
 - Add `Image::from_fill`
 - Add `LoopCount::count_or`
 - Add `Rgb[a]::from_u32`
+
+### Fixes
+
+- Require a version of `libwebp-sys2` which bundles a libwebp that is not vulnerable to CVE-2023-4863
+- Fix decoding animated WebP images, which used memory that was already freed
+- Fix memory leaks and a double free in the WebP encoder
+- Fix undefined behavior when inverting `Rgb` pixels and when drawing lines
+- Fix PNGs with 1, 2, or 4 bits per sample, and 16-bit PNGs and JPEGs, decoding to the wrong colors
+- Fix PNGs with fewer transparency entries than palette entries losing the rest of their palette
+- Fix encoding images with `BitPixel` pixels as PNGs
+- Fix APNG frames keeping the size of the frame before them, and delays with a denominator of zero
+- Fix JPEGs and GIFs that are larger than 65535x65535 being encoded with truncated dimensions
+- Fix blending `Luma` pixels
+- Fix resizing paletted images, which interpolated between indices instead of colors
+- Fix quantizing images to more colors than what can be indexed
+- Fix gradients on lines that are perfectly horizontal or vertical
+- Fix panics when inferring the format of short files, and when parsing hex codes with non-ASCII characters
+- Improve performance when reading from and writing to files
+- The PNG encoder wrote palette entries in the palette color type's own representation, which
+  produced a corrupt `PLTE` chunk for any palette whose color was not 3 bytes wide. Entries are now
+  normalized to RGB triples.
 
 ## v0.10.3 (2024-09-23)
 - Fix GIF encoding issues as produced in [#38](https://github.com/jay3332/ril/issues/38)
