@@ -232,3 +232,25 @@ fn test_rotate_flip_and_crop() {
         (x + 3, y + 5)
     });
 }
+
+#[test]
+fn test_shapes_are_cut_off_at_the_top_left() {
+    fn check<D: Draw<Luma>>(shape: impl Fn(u32, u32) -> D) {
+        // Draw the shape such that it fits entirely, and compare that to it being cut off
+        let blank = |size| Image::new(size, size, Luma::new(0));
+        let expected = blank(24).with(&shape(12, 12)).cropped(11, 11, 24, 24);
+        assert!(expected.data().contains(&Luma::new(255)));
+        assert_eq!(blank(13).with(&shape(1, 1)).data(), expected.data());
+    }
+
+    let color = Luma::new(255);
+    check(|x, y| Ellipse::circle(x, y, 5).with_fill(color));
+    check(|x, y| {
+        Ellipse::new()
+            .with_position(x, y)
+            .with_radii(6, 4)
+            .with_fill(color)
+    });
+    check(|x, y| Line::new((x, y), (x + 5, y), color).with_thickness(6));
+    check(|x, y| Line::new((x, y), (x, y + 5), color).with_thickness(6));
+}
