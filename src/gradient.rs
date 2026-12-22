@@ -441,9 +441,10 @@ impl Default for GradientPosition {
 }
 
 /// How a radial gradient should cover its shape if the aspect ratio of the bounding box != 1.
-#[derive(Copy, Clone, Debug, PartialEq, Eq)]
+#[derive(Copy, Clone, Debug, Default, PartialEq, Eq)]
 pub enum RadialGradientCover {
     /// Stretch the gradient. This is the default behavior.
+    #[default]
     Stretch,
     /// Set the color stop at `1.0` to render at the end of the shortest side, in a way that shows
     /// the entire gradient.
@@ -451,12 +452,6 @@ pub enum RadialGradientCover {
     /// Set the color stop at `1.0` to render at the end of the longest side, in a way that cuts
     /// off the gradient.
     Longest,
-}
-
-impl Default for RadialGradientCover {
-    fn default() -> Self {
-        Self::Stretch
-    }
 }
 
 /// A radial gradient.
