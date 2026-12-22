@@ -544,7 +544,10 @@ impl<P: Pixel> IntoFill for LinearGradient<P> {
 
     fn into_fill(mut self) -> Self::Fill {
         self.angle = self.angle.rem_euclid(std::f64::consts::TAU);
+        // The functions are not exact, so make sure that horizontal and vertical gradients are straight
+        let snap = |value: f64| if value.abs() < 1e-12 { 0.0 } else { value };
         let (ty, tx) = self.angle.sin_cos();
+        let (ty, tx) = (snap(ty), snap(tx));
         let colors = Colors::new(self.colors, self.interpolation, self.blend_mode, self.exact);
 
         LinearGradientFill {
@@ -557,6 +560,7 @@ impl<P: Pixel> IntoFill for LinearGradient<P> {
             half_width: 0.0,
             half_height: 0.0,
             colors,
+            row: OnceLock::new(),
         }
     }
 }
@@ -572,6 +576,52 @@ pub struct LinearGradientFill<P: Pixel> {
     half_width: f64,
     half_height: f64,
     colors: Colors<P>,
+    /// The pixels of a row, which are the same for all of them if the gradient is horizontal.
+    row: OnceLock<Vec<P>>,
+}
+
+impl<P: Pixel> LinearGradientFill<P> {
+    /// Returns the position in the gradient of a pixel.
+    fn position(&self, x: u32, y: u32) -> f64 {
+        // Make the coordinates relative to the center of the bounding box.
+        let x = x as f64 - self.half_width - self.x;
+        let y = y as f64 - self.half_height - self.y;
+
+        // Calculate the dot product of the position vector and the angle vector.
+        // A perfectly horizontal or vertical line has no extent along one axis, so that axis does
+        // not contribute to the position.
+        let scale = |value: f64, extent: f64| if extent > 0.0 { value / extent } else { 0.0 };
+        0.5 + scale(x, self.width).mul_add(self.tx, scale(y, self.height) * self.ty)
+    }
+
+    /// Plots a row if all pixels in it, or in a column, have the same color. There are few enough of
+    /// them to always use exact colors.
+    fn plot_straight(
+        &self,
+        image: &mut ImageViewMut<'_, P>,
+        x: Range<u32>,
+        y: u32,
+        mode: OverlayMode,
+    ) -> bool {
+        let color = |x, y| self.colors.compute(self.position(x, y));
+        if self.tx == 0.0 {
+            P::overlay_row_with(image.row_range_mut(x.clone(), y), color(x.start, y), mode);
+            return true;
+        }
+
+        let start = self.x as u32;
+        let end = start + self.width as u32;
+        if self.ty != 0.0 || x.start < start || x.end > end {
+            return false;
+        }
+        let row = self
+            .row
+            .get_or_init(|| (start..end).map(|x| color(x, y)).collect());
+        let target = image.row_range_mut(x.clone(), y);
+        let source = &row[(x.start - start) as usize..][..target.len()];
+        P::overlay_row(target, source, mode);
+        true
+    }
 }
 
 impl<P: Pixel> Fill<P> for LinearGradientFill<P> {
@@ -588,25 +638,18 @@ impl<P: Pixel> Fill<P> for LinearGradientFill<P> {
         self.height = height;
         self.half_width = width / 2.0;
         self.half_height = height / 2.0;
+        self.row = OnceLock::new();
     }
 
     fn get_pixel(&self, x: u32, y: u32) -> P {
-        // Make the coordinates relative to the center of the bounding box.
-        let x = x as f64 - self.half_width - self.x;
-        let y = y as f64 - self.half_height - self.y;
-
-        // Calculate the dot product of the position vector and the angle vector.
-        // A perfectly horizontal or vertical line has no extent along one axis, so that axis does
-        // not contribute to the position.
-        let scale = |value: f64, extent: f64| if extent > 0.0 { value / extent } else { 0.0 };
-        let t = scale(x, self.width).mul_add(self.tx, scale(y, self.height) * self.ty);
-
-        // Get the color from the gradient.
-        self.colors.at(0.5 + t)
+        self.colors.at(self.position(x, y))
     }
 
     #[allow(clippy::suboptimal_flops)] // `mul_add` is a function call if the target has no FMA
     fn plot_row(&self, image: &mut ImageViewMut<'_, P>, x: Range<u32>, y: u32, mode: OverlayMode) {
+        if self.plot_straight(image, x.clone(), y, mode) {
+            return;
+        }
         if !self.colors.is_nearest() {
             plot_each(self, image, x, y, mode);
             return;
