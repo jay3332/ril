@@ -133,6 +133,40 @@ impl<P: Pixel> Image<P> {
         }
     }
 
+    /// Creates an image from decoded data, which comes from untrusted input and so is validated
+    /// here rather than asserted.
+    #[allow(dead_code)] // only used by decoders, which are all behind cargo features
+    pub(crate) fn from_decoded(
+        width: u32,
+        height: u32,
+        data: Vec<P>,
+        format: ImageFormat,
+        palette: Option<Arc<[P::Color]>>,
+    ) -> Result<Self> {
+        let (Some(nz_width), Some(nz_height)) = (NonZeroU32::new(width), NonZeroU32::new(height))
+        else {
+            return Err(Error::DecodingError(format!(
+                "image has invalid dimensions {width}x{height}"
+            )));
+        };
+        if width.checked_mul(height).map(|len| len as usize) != Some(data.len()) {
+            return Err(Error::IncompatibleImageData {
+                width,
+                height,
+                received: data.len(),
+            });
+        }
+
+        Ok(Self {
+            width: nz_width,
+            height: nz_height,
+            data,
+            format,
+            overlay: OverlayMode::default(),
+            palette,
+        })
+    }
+
     /// Creates a new image with the given width and height. The pixels are then resolved through
     /// then given callback function which takes two parameters (the x and y coordinates of each
     /// pixel) and returns a pixel.
