@@ -171,3 +171,32 @@ fn test_rgba_blending_is_rounded() {
         }
     }
 }
+
+#[test]
+fn test_paste_is_cut_off_at_the_edges() {
+    let source = Image::from_fn(4, 4, |x, y| Luma::new((y * 4 + x + 1) as u8));
+    let mut image = Image::new(5, 5, Luma::new(0));
+
+    image.paste(3, 2, &source);
+    assert_eq!(image.pixel(3, 2), &Luma::new(1));
+    assert_eq!(image.pixel(4, 4), &Luma::new(10));
+    assert_eq!(image.data().iter().filter(|p| p.value() > 0).count(), 6);
+
+    let before = image.clone();
+    image.paste(5, 0, &source);
+    image.paste(0, u32::MAX, &source);
+    assert_eq!(image.data(), before.data());
+}
+
+#[test]
+fn test_paste_with_mask() {
+    let source = Image::new(3, 2, Luma::new(9));
+    let mask = Image::from_fn(3, 2, |x, y| BitPixel::new((x + y) % 2 == 0));
+    let mut image = Image::new(4, 3, Luma::new(0));
+
+    image.paste_with_mask(1, 1, &source, &mask);
+    assert_eq!(
+        image.data(),
+        [0, 0, 0, 0, 0, 9, 0, 9, 0, 0, 9, 0].map(Luma::new)
+    );
+}
