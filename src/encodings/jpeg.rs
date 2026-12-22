@@ -1,4 +1,4 @@
-use super::ColorType;
+use super::{color_bytes, ColorType};
 use crate::{
     encode::{self, Decoder, Encoder},
     Error, Image, ImageFormat, Pixel, Result, SingleFrameIterator,
@@ -101,13 +101,17 @@ impl<P: Pixel, W: Write> Encoder<P, W> for JpegEncoder<P, W> {
     }
 
     fn add_frame(&mut self, frame: &impl encode::FrameLike<P>) -> Result<()> {
-        let data = frame.image().data.iter();
+        let image = frame.image();
         let mut data = match self.native_color_type {
-            ColorType::PaletteRgb => data.flat_map(|p| p.as_rgb().as_bytes()).collect::<Vec<_>>(),
-            ColorType::PaletteRgba => data
-                .flat_map(|p| p.as_rgba().as_bytes())
-                .collect::<Vec<_>>(),
-            _ => data.flat_map(P::as_bytes).collect::<Vec<_>>(),
+            ColorType::PaletteRgb => {
+                color_bytes(image, |p| p.as_rgb().as_bytes(), |c| c.as_rgb().as_bytes())?
+            }
+            ColorType::PaletteRgba => color_bytes(
+                image,
+                |p| p.as_rgba().as_bytes(),
+                |c| c.as_rgba().as_bytes(),
+            )?,
+            _ => image.data.iter().flat_map(P::as_bytes).collect::<Vec<_>>(),
         };
 
         match self.special_case {

@@ -292,3 +292,22 @@ fn test_transparency_survives_nearest_resolution() -> ril::Result<()> {
 
     Ok(())
 }
+
+#[test]
+fn test_encode_paletted_in_every_format() -> ril::Result<()> {
+    let (red, blue) = (Rgb::new(255, 0, 0), Rgb::new(0, 0, 255));
+    let indices = (0..256).map(|i| u8::from(i % 16 >= 8)).collect::<Vec<_>>();
+    let image = Image::<Paletted8<Rgb>>::from_paletted_pixels(16, vec![red, blue], indices);
+    let close =
+        |a: Rgb, b: Rgb| a.r.abs_diff(b.r) < 24 && a.g.abs_diff(b.g) < 24 && a.b.abs_diff(b.b) < 24;
+
+    for format in [ImageFormat::Png, ImageFormat::Gif, ImageFormat::Jpeg] {
+        let mut bytes = Vec::new();
+        image.encode(format, &mut bytes)?;
+        let decoded = Image::<Rgb>::from_bytes(format, bytes)?;
+
+        assert!(close(*decoded.pixel(1, 8), red), "{format}");
+        assert!(close(*decoded.pixel(14, 8), blue), "{format}");
+    }
+    Ok(())
+}
