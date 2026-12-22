@@ -96,6 +96,7 @@ impl PngEncoderOptions {
 pub struct PngEncoder<P: Pixel, W: Write> {
     writer: png::Writer<W>,
     dimensions: (u32, u32),
+    palette: Option<Arc<[P::Color]>>,
     animated: bool,
     first_frame: bool,
     _marker: PhantomData<P>,
@@ -175,6 +176,7 @@ impl<P: Pixel, W: Write> Encoder<P, W> for PngEncoder<P, W> {
         }
 
         let dimensions = (metadata.width(), metadata.height());
+        let palette = metadata.palette().map(Arc::from);
         let animated = metadata.sequence().is_some();
         let config = metadata.config();
         encoder.set_adaptive_filter(config.adaptive_filter);
@@ -184,6 +186,7 @@ impl<P: Pixel, W: Write> Encoder<P, W> for PngEncoder<P, W> {
         Ok(Self {
             writer: encoder.write_header()?,
             dimensions,
+            palette,
             animated,
             first_frame: true,
             _marker: PhantomData,
@@ -201,6 +204,18 @@ impl<P: Pixel, W: Write> Encoder<P, W> for PngEncoder<P, W> {
                 self.dimensions.0, self.dimensions.1,
             )));
         }
+        // There is only one palette in the file, and it has already been written.
+        if P::COLOR_TYPE.is_paletted() {
+            let shared = self.palette.as_deref().unwrap_or_default();
+            if !shared.starts_with(image.palette().unwrap_or_default()) {
+                return Err(Error::EncodingError(
+                    "all frames of a paletted PNG must share the same palette, \
+                     try converting the frames to true color first"
+                        .to_string(),
+                ));
+            }
+        }
+
         if self.animated {
             // These persist across frames. The position has to be reset first, as the dimensions
             // are validated against the current position.
