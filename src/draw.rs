@@ -1444,7 +1444,7 @@ impl<'img, 'mask, P: Pixel> Paste<'img, 'mask, P> {
     }
 }
 
-impl<'img, 'mask, P: Pixel> Draw<P> for Paste<'img, 'mask, P> {
+impl<P: Pixel> Draw<P> for Paste<'_, '_, P> {
     fn draw<I: DerefMut<Target = Image<P>>>(&self, mut image: I) {
         let (x1, y1) = self.position;
         let (w, h) = self.image.dimensions();
