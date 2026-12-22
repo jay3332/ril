@@ -313,6 +313,34 @@ impl Ints {
         })
     }
 
+    /// Returns the sum of `self * other`.
+    #[inline(always)]
+    pub fn sum_of_products(self, other: Self) -> i32 {
+        // SAFETY: SSE2 is always available
+        unsafe {
+            let sums = _mm_madd_epi16(self.0, other.0);
+            let sums = _mm_add_epi32(sums, _mm_shuffle_epi32::<0b01_00_11_10>(sums));
+            _mm_cvtsi128_si32(_mm_add_epi32(
+                sums,
+                _mm_shuffle_epi32::<0b10_11_00_01>(sums),
+            ))
+        }
+    }
+
+    /// Returns the sums of the first and of the last 4 values.
+    #[inline(always)]
+    pub fn sum_halves(self) -> [i32; 2] {
+        // SAFETY: SSE2 is always available
+        unsafe {
+            let sums = _mm_madd_epi16(self.0, _mm_set1_epi16(1));
+            let sums = _mm_add_epi32(sums, _mm_shuffle_epi32::<0b10_11_00_01>(sums));
+            [
+                _mm_cvtsi128_si32(sums),
+                _mm_cvtsi128_si32(_mm_shuffle_epi32::<0b01_00_11_10>(sums)),
+            ]
+        }
+    }
+
     /// Limits the result to what fits.
     #[inline(always)]
     pub fn saturating_add(self, other: Self) -> Self {
@@ -622,6 +650,16 @@ pub fn nonzero_mask(rows: &[Ints; 8]) -> u64 {
         mask |= (zeros as u16 as u64) << (i * 16);
     }
     !mask
+}
+
+/// Same as [`nonzero_mask`], but for only 16 values.
+#[inline(always)]
+pub fn nonzero_mask_16(first: Ints, second: Ints) -> u16 {
+    // SAFETY: SSE2 is always available
+    unsafe {
+        let bytes = _mm_packs_epi16(first.0, second.0);
+        !(_mm_movemask_epi8(_mm_cmpeq_epi8(bytes, _mm_setzero_si128())) as u16)
+    }
 }
 
 /// 16 bytes that can be negative. Everything is limited to what fits into them.

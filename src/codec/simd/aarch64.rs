@@ -281,6 +281,28 @@ impl Ints {
         Self(unsafe { vcombine_s16(vld1_s16(first.as_ptr()), vld1_s16(second.as_ptr())) })
     }
 
+    /// Returns the sum of `self * other`.
+    #[inline(always)]
+    pub fn sum_of_products(self, other: Self) -> i32 {
+        // SAFETY: NEON is always available
+        unsafe {
+            let low = vmull_s16(vget_low_s16(self.0), vget_low_s16(other.0));
+            vaddvq_s32(vmlal_high_s16(low, self.0, other.0))
+        }
+    }
+
+    /// Returns the sums of the first and of the last 4 values.
+    #[inline(always)]
+    pub fn sum_halves(self) -> [i32; 2] {
+        // SAFETY: NEON is always available
+        unsafe {
+            [
+                vaddlv_s16(vget_low_s16(self.0)),
+                vaddlv_s16(vget_high_s16(self.0)),
+            ]
+        }
+    }
+
     /// Limits the result to what fits.
     #[inline(always)]
     pub fn saturating_add(self, other: Self) -> Self {
@@ -560,6 +582,17 @@ pub fn nonzero_mask(rows: &[Ints; 8]) -> u64 {
         let (a, b) = (vpaddq_u8(pair(0), pair(2)), vpaddq_u8(pair(4), pair(6)));
         let sum = vpaddq_u8(a, b);
         vgetq_lane_u64::<0>(vreinterpretq_u64_u8(vpaddq_u8(sum, sum)))
+    }
+}
+
+/// Same as [`nonzero_mask`], but for only 16 values.
+#[inline(always)]
+pub fn nonzero_mask_16(first: Ints, second: Ints) -> u16 {
+    // SAFETY: NEON is always available, and there are 8 integers to read
+    unsafe {
+        let bits = vld1q_u16([1, 2, 4, 8, 16, 32, 64, 128].as_ptr());
+        let mask = |values: Ints| vaddvq_u16(vandq_u16(vtstq_s16(values.0, values.0), bits));
+        mask(first) | mask(second) << 8
     }
 }
 

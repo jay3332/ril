@@ -1,6 +1,6 @@
 //! Predicts blocks from the pixels around them, and adds the difference to the actual pixels.
 
-use crate::codec::simd::{Bytes8, Ints};
+use crate::codec::simd::{Bytes16, Bytes8, Ints};
 
 /// The distance between rows in [`Pixels`].
 pub const STRIDE: usize = 32;
@@ -23,6 +23,55 @@ pub const DOWN_LEFT: u8 = 6;
 pub const VERTICAL_LEFT: u8 = 7;
 pub const HORIZONTAL_DOWN: u8 = 8;
 pub const HORIZONTAL_UP: u8 = 9;
+
+/// The pixels at the bottom of a macroblock, before any filters are applied.
+#[derive(Copy, Clone, Default)]
+pub struct Bottom {
+    luma: [u8; 16],
+    chroma: [[u8; 8]; 2],
+}
+
+impl Bottom {
+    pub fn new(pixels: &Pixels) -> Self {
+        Self {
+            luma: *pixels[LUMA + 15 * STRIDE..].first_chunk().unwrap(),
+            chroma: CHROMA.map(|start| *pixels[start + 7 * STRIDE..].first_chunk().unwrap()),
+        }
+    }
+}
+
+/// Sets the pixels around a macroblock.
+pub fn load_neighbors(pixels: &mut Pixels, bottoms: &[Bottom], x: usize, y: usize) {
+    let blocks = [(LUMA, 16), (CHROMA[0], 8), (CHROMA[1], 8)];
+    for (start, size) in blocks {
+        // There is one more for the corner
+        for y in 0..=size {
+            let start = start + y * STRIDE - STRIDE;
+            pixels[start - 1] = if x > 0 { pixels[start + size - 1] } else { 129 };
+        }
+    }
+    if y == 0 {
+        for (start, size) in blocks {
+            pixels[start - STRIDE - 1..][..=size].fill(127);
+        }
+        pixels[LUMA - STRIDE + 16..][..4].fill(127);
+    } else {
+        let above = &bottoms[x];
+        pixels[LUMA - STRIDE..][..16].copy_from_slice(&above.luma);
+        for (start, above) in CHROMA.into_iter().zip(above.chroma) {
+            pixels[start - STRIDE..][..8].copy_from_slice(&above);
+        }
+        let upper_right: [u8; 4] = bottoms.get(x + 1).map_or([above.luma[15]; 4], |next| {
+            *next.luma.first_chunk().unwrap()
+        });
+        pixels[LUMA - STRIDE + 16..][..4].copy_from_slice(&upper_right);
+    }
+    // Blocks further down also use what is above of the entire macroblock
+    let upper_right: [u8; 4] = *pixels[LUMA - STRIDE + 16..].first_chunk().unwrap();
+    for y in [3, 7, 11] {
+        pixels[LUMA + y * STRIDE + 16..][..4].copy_from_slice(&upper_right);
+    }
+}
 
 /// Predicts a square block of 8 or 16 pixels.
 #[inline(always)]
@@ -68,6 +117,20 @@ pub fn predict_large<const SIZE: usize>(
 /// Predicts a block of 4x4 pixels.
 #[inline]
 pub fn predict_small(pixels: &mut Pixels, start: usize, mode: u8) {
+    store_small(pixels, start, &find_small_prediction(pixels, start, mode));
+}
+
+/// Replaces a block of 4x4 pixels.
+#[inline(always)]
+pub fn store_small(pixels: &mut Pixels, start: usize, rows: &[[u8; 4]; 4]) {
+    for (y, row) in rows.iter().enumerate() {
+        pixels[start + y * STRIDE..][..4].copy_from_slice(row);
+    }
+}
+
+/// Returns what a block of 4x4 pixels is predicted to be.
+#[inline(always)]
+pub fn find_small_prediction(pixels: &Pixels, start: usize, mode: u8) -> [[u8; 4]; 4] {
     const fn average_2(a: u8, b: u8) -> u8 {
         ((a as u16 + b as u16 + 1) >> 1) as u8
     }
@@ -160,9 +223,84 @@ pub fn predict_small(pixels: &mut Pixels, start: usize, mode: u8) {
             rows[3] = [d; 4];
         }
     }
-    for (y, row) in rows.into_iter().enumerate() {
-        pixels[start + y * STRIDE..][..4].copy_from_slice(&row);
+    rows
+}
+
+/// Returns every prediction of [`find_small_prediction`], which is a lot faster than finding them one by one.
+#[inline(always)]
+pub fn find_small_predictions(pixels: &Pixels, start: usize) -> [[[u8; 4]; 4]; 10] {
+    // All pixels around the block, from the lower left to the upper right. The rest does not matter.
+    let mut edge = [0; 18];
+    for (y, value) in edge.iter_mut().take(4).enumerate() {
+        *value = pixels[start + (3 - y) * STRIDE - 1];
     }
+    edge[4..13].copy_from_slice(&pixels[start - STRIDE - 1..][..9]);
+    let [d, c, .., corner] = *edge.first_chunk::<5>().unwrap();
+    let left = [edge[3], edge[2], edge[1], edge[0]];
+    let top: [u8; 4] = *edge[5..].first_chunk().unwrap();
+    let last = edge[12];
+
+    // The averages of each pixel with the next ones
+    let load = |offset: usize| Bytes16::new(edge[offset..].first_chunk().unwrap());
+    let round_up = |a: Bytes16, b: Bytes16| a.not().average(b.not()).not();
+    let (a, b) = (load(0), load(1));
+    let store = |values: Bytes16| {
+        let mut out = [0; 16];
+        out.copy_from_slice(values.to_halves().as_flattened());
+        out
+    };
+    let two = store(round_up(a, b));
+    let mut three = store(round_up(a.average(load(2)), b));
+    // The last pixel is repeated, but this only applies to one of the modes
+    let average = |a: u8, b: u8| ((a as u16 + 3 * b as u16 + 2) >> 2) as u8;
+    three[11] = average(edge[11], last);
+    let lowest = average(c, d);
+
+    let two_at = |i: usize| -> [u8; 4] { *two[i..].first_chunk().unwrap() };
+    let three_at = |i: usize| -> [u8; 4] { *three[i..].first_chunk().unwrap() };
+    let mut out = [[[0; 4]; 4]; 10];
+    let sum = left.iter().chain(&top).map(|&value| value as u16);
+    out[DC as usize] = [[((sum.sum::<u16>() + 4) >> 3) as u8; 4]; 4];
+    let above = Ints::from_bytes(Bytes8::new([
+        top[0], top[1], top[2], top[3], top[0], top[1], top[2], top[3],
+    ]));
+    for (rows, left) in out[TRUE_MOTION as usize]
+        .chunks_exact_mut(2)
+        .zip(left.chunks_exact(2))
+    {
+        let [first, second] = [left[0], left[1]].map(|left| [left as i16 - corner as i16; 4]);
+        let values = above.add(Ints::from_halves(first, second)).to_bytes();
+        rows.as_flattened_mut().copy_from_slice(&values.to_array());
+    }
+    out[VERTICAL as usize] = [three_at(4); 4];
+    out[HORIZONTAL as usize] = [[three[2]; 4], [three[1]; 4], [three[0]; 4], [lowest; 4]];
+    out[DOWN_RIGHT as usize] = [three_at(3), three_at(2), three_at(1), three_at(0)];
+    out[DOWN_LEFT as usize] = [three_at(5), three_at(6), three_at(7), three_at(8)];
+    out[VERTICAL_RIGHT as usize] = [
+        two_at(4),
+        three_at(3),
+        [three[2], two[4], two[5], two[6]],
+        [three[1], three[3], three[4], three[5]],
+    ];
+    out[VERTICAL_LEFT as usize] = [
+        two_at(5),
+        three_at(5),
+        [two[6], two[7], two[8], three[9]],
+        [three[6], three[7], three[8], three[10]],
+    ];
+    out[HORIZONTAL_DOWN as usize] = [
+        [two[3], three[3], three[4], three[5]],
+        [two[2], three[2], two[3], three[3]],
+        [two[1], three[1], two[2], three[2]],
+        [two[0], three[0], two[1], three[1]],
+    ];
+    out[HORIZONTAL_UP as usize] = [
+        [two[2], three[1], two[1], three[0]],
+        [two[1], three[0], two[0], lowest],
+        [two[0], lowest, d, d],
+        [d; 4],
+    ];
+    out
 }
 
 /// Undoes the transform of the constant components of all blocks, and writes them to where they belong.
@@ -241,4 +379,31 @@ fn add_row(pixels: &mut Pixels, start: usize, difference: Ints) {
         .add(difference)
         .to_bytes()
         .to_array();
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_small_predictions_are_equal() {
+        let mut state = 1_u32;
+        for i in 0..2000 {
+            let pixels: Pixels = std::array::from_fn(|_| {
+                state = state.wrapping_mul(0x9E37_79B9).wrapping_add(0x85EB_CA6B);
+                let value = (state >> 24) as u8;
+                if i % 2 == 0 {
+                    value
+                } else {
+                    // The largest differences have to be limited
+                    value % 2 * 255
+                }
+            });
+            let all = find_small_predictions(&pixels, LUMA);
+            for (mode, prediction) in (0..).zip(all) {
+                let expected = find_small_prediction(&pixels, LUMA, mode);
+                assert_eq!(prediction, expected, "{mode}");
+            }
+        }
+    }
 }
