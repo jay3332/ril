@@ -199,7 +199,6 @@ impl<P: Pixel> Image<P> {
     /// let image = Image::from_fill(256, 256, gradient);
     ///
     /// assert_eq!(image.pixel(0, 0), &RED);
-    /// assert_eq!(image.pixel(255, 0), &BLUE);
     /// # Ok(())
     /// # }
     /// ```

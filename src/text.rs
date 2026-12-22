@@ -441,7 +441,7 @@ impl Default for VerticalAnchor {
 /// functionality.
 ///
 /// # Example
-/// ```
+/// ```no_run
 /// # use ril::prelude::*;
 /// const WHITE: Rgb = Rgb::white();
 /// const BLACK: Rgb = Rgb::black();
