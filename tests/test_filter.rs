@@ -13,7 +13,10 @@ fn test_filter() -> ril::Result<()> {
     let convolution = DynamicConvolution::new(vec![1.0 / 81.0; 81], 9);
     image.apply_filter(&convolution);
 
-    let mut encoder = GifEncoder::new(std::fs::File::create("dih.gif")?, metadata)?;
+    let mut encoder = GifEncoder::new(
+        std::fs::File::create("tests/out/convolution_output.gif")?,
+        metadata,
+    )?;
     for i in 0..20 {
         let frame = Frame::from_image(image.clone().brightened(i * 5))
             .with_delay(std::time::Duration::from_millis(100));
@@ -24,4 +27,30 @@ fn test_filter() -> ril::Result<()> {
 
     image.save_inferred("tests/out/convolution_output.png")?;
     Ok(())
+}
+
+#[test]
+fn test_convolution_preserves_flat_images() {
+    let image = Image::new(9, 5, Luma::new(255));
+
+    let blur: Convolution<3, 3, 1, Luma> = Convolution::box_blur();
+    let blurred = image.clone().filtered(&blur);
+    assert!(blurred.data().iter().all(|&p| p == Luma::new(255)));
+
+    let blur = DynamicConvolution::<1, Luma>::new(vec![1.0 / 21.0; 21], 7);
+    let blurred: Image<Luma> = image.filtered(&blur);
+    assert!(blurred.data().iter().all(|&p| p == Luma::new(255)));
+}
+
+#[test]
+fn test_dynamic_convolution_with_non_square_kernel() {
+    let image = Image::from_fn(4, 3, |x, y| Luma::new((x * 10 + y) as u8));
+
+    // One row and three columns, which takes on the value of the pixel to the left
+    let shift = DynamicConvolution::<1, Luma>::new(vec![1.0, 0.0, 0.0], 3);
+    assert_eq!(shift.dimensions(), (1, 3));
+
+    let shifted: Image<Luma> = image.filtered(&shift);
+    assert_eq!(shifted.pixel(2, 1), &Luma::new(11));
+    assert_eq!(shifted.pixel(0, 2), &Luma::new(2), "edges are extended");
 }
