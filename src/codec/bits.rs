@@ -1,7 +1,7 @@
 //! Writes and reads integers that do not take up entire bytes, starting from the least significant bit.
 
 /// Writes bits to a vector.
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub struct BitWriter {
     out: Vec<u8>,
     buffer: u64,
@@ -48,6 +48,34 @@ impl BitWriter {
     pub fn write(&mut self, bits: u64, len: u32) {
         self.add(bits, len);
         self.flush();
+    }
+
+    /// Writes up to 56 bits for each value. This is faster than writing them one by one, as it only has to be
+    /// checked once whether there is enough space.
+    #[inline(always)]
+    pub fn write_all<T>(&mut self, values: &[T], get: impl Fn(&T) -> (u64, u32)) {
+        self.out.reserve((values.len() + 1) * 8);
+        let (mut buffer, mut len) = (self.buffer, self.len);
+        let mut position = self.out.len();
+        let start = self.out.as_mut_ptr();
+        for value in values {
+            let (bits, bit_len) = get(value);
+            assert!(bit_len <= 56);
+            buffer |= bits << len;
+            len += bit_len;
+            // SAFETY: there never are more than 7 bits left over, so this can move forward by at most 7 bytes
+            // for each value, while there is space for 8 of them and another 8 at the end
+            unsafe {
+                let end = start.add(position).cast::<[u8; 8]>();
+                end.write(buffer.to_le_bytes());
+            }
+            position += (len / 8) as usize;
+            buffer >>= len & !7;
+            len %= 8;
+        }
+        // SAFETY: everything before this was written to
+        unsafe { self.out.set_len(position) };
+        (self.buffer, self.len) = (buffer, len);
     }
 
     /// Fills the current byte with zeros, and returns everything that was written.
