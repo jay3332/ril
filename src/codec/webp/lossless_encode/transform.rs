@@ -12,6 +12,7 @@ const FAST_MODES: [u8; 4] = [1, 2, 7, 12];
 /// The other ones are almost never the best.
 const GOOD_MODES: [u8; 9] = [11, 12, 13, 7, 5, 10, 1, 2, 3];
 
+multiversion! {
 /// Writes the differences of pixels to what a mode predicts. There have to be pixels to the left and above.
 pub fn subtract_prediction(
     mode: u8,
@@ -95,10 +96,12 @@ pub fn subtract_prediction(
         }
     }
 }
+}
 
 /// How many bits every value of each channel needs.
 type ChannelCosts = [[u32; 4]; 256];
 
+multiversion! {
 fn find_channel_costs(pixels: &[Rgba]) -> Box<ChannelCosts> {
     let mut counts = [[0; 256]; 4];
     for pixel in pixels {
@@ -116,7 +119,9 @@ fn find_channel_costs(pixels: &[Rgba]) -> Box<ChannelCosts> {
     }
     costs
 }
+}
 
+multiversion! {
 /// Adds up how far away from zero all values are.
 fn sum_magnitudes(pixels: &[Rgba]) -> u32 {
     let bytes = pixels.as_flattened();
@@ -128,6 +133,7 @@ fn sum_magnitudes(pixels: &[Rgba]) -> u32 {
     }
     let rest = chunks.remainder().iter();
     sum.total() + rest.map(|&b| (b as i8).unsigned_abs() as u32).sum::<u32>()
+}
 }
 
 /// Replaces pixels with the difference to a prediction, and returns the modes that were chosen for each block
@@ -225,6 +231,7 @@ const fn scale(factor: i8, value: u8) -> u8 {
     (factor as i32 * value as i8 as i32 >> 5) as u8
 }
 
+multiversion! {
 /// Subtracts parts of other channels from red and blue, and returns how much for each block as an image.
 /// Returns `None` if this would not make the image smaller.
 pub fn change_colors(pixels: &mut [Rgba], width: usize, bits: u32) -> Option<Vec<Rgba>> {
@@ -338,4 +345,5 @@ pub fn change_colors(pixels: &mut [Rgba], width: usize, bits: u32) -> Option<Vec
         }
     }
     Some(blocks)
+}
 }
