@@ -20,12 +20,12 @@ pub enum FilterType {
     /// When upscaling this is good if you want a "pixelated" effect with no aliasing.
     #[default]
     Nearest,
-    /// A box filter algorithm. Equivalent to the [`Nearest`] filter if you are upscaling.
+    /// A box filter algorithm. Equivalent to the [`Nearest`][Self::Nearest] filter if you are upscaling.
     Box,
     /// A bilinear filter. Calculates output pixel value using linear interpolation on all pixels.
     Bilinear,
-    /// While having similar performance as the [`Bilinear`] filter, this produces a sharper and
-    /// usually considered better quality image than the [`Bilinear`] filter, but **only** when
+    /// While having similar performance as the [`Bilinear`][Self::Bilinear] filter, this produces a sharper and
+    /// usually considered better quality image than the [`Bilinear`][Self::Bilinear] filter, but **only** when
     /// downscaling. This may give worse results than bilinear when upscaling.
     Hamming,
     /// A Catmull-Rom bicubic filter, which is the most common bicubic filtering algorithm. Just

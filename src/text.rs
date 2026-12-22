@@ -56,8 +56,8 @@ impl Font {
         Ok(Self { inner, settings })
     }
 
-    /// Loads the font from the given byte reader. See [`from_bytes`] if you already have a byte
-    /// slice - that is much more performant.
+    /// Loads the font from the given byte reader. See [`from_bytes`][Self::from_bytes] if you
+    /// already have a byte slice - that is much more performant.
     ///
     /// The optimal size is not the fixed size of the font - rather it is the size to optimize
     /// rasterizing the font for.
@@ -223,7 +223,7 @@ impl<'font, 'text, P: Pixel> TextSegment<'font, 'text, P> {
     }
 
     /// Sets the wrapping behavior of the text segment. You must specify the maximum width of the
-    /// text segment in pixels, as well as the [`WrapStyle`][WrapStyle] to use.
+    /// text segment in pixels, as well as the [`WrapStyle`] to use.
     ///
     /// If this is used in a [`TextLayout`], this is ignored and [`TextLayout::with_wrap`] is used
     /// instead.
@@ -525,7 +525,7 @@ impl<'a, P: Pixel> TextLayout<'a, P> {
     /// and [`Self::dimensions`].
     ///
     /// You must specify the maximum width of the text layout in pixels, as well as the
-    /// [`WrapStyle`][WrapStyle] to use.
+    /// [`WrapStyle`] to use.
     ///
     /// **This must be set before adding any text segments!**
     #[must_use]
