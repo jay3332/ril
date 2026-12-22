@@ -1,11 +1,10 @@
 use criterion::{criterion_group, criterion_main, Criterion};
+use ril::encodings::gif::{GifDecoder, GifEncoder};
+use ril::prelude::*;
 use std::ops::Not;
 use std::time::Duration;
 
-use gif::{DecodeOptions, Encoder};
-use image::codecs::gif::{GifDecoder, GifEncoder};
-use image::AnimationDecoder;
-use ril::prelude::*;
+const RAW: &[u8] = include_bytes!("../benches/invert_sample.gif");
 
 pub fn bench_invert_gif(c: &mut Criterion) {
     let mut c = c.benchmark_group("invert_gif");
@@ -14,87 +13,92 @@ pub fn bench_invert_gif(c: &mut Criterion) {
         .measurement_time(Duration::from_secs(10));
 
     c.bench_function("invert_gif ril (combinator)", |b| {
+        let mut out = Vec::new();
         b.iter(|| {
-            ImageSequence::open("benches/invert_sample.gif")
+            out = Vec::new();
+            let seq = GifDecoder::new()
+                .decode_sequence(RAW)
                 .unwrap()
                 .map(|frame| frame.unwrap().map_image(Image::not))
-                .collect::<ImageSequence<Rgb>>()
-                .save_inferred("benches/out/invert_ril_combinator.gif")
-                .unwrap();
-        })
+                .collect::<ImageSequence<Rgb>>();
+
+            GifEncoder::encode_sequence(&seq, &mut out).unwrap();
+        });
+        std::fs::write("benches/out/invert_ril_combinator.gif", &out).unwrap();
+    });
+
+    c.bench_function("invert_gif ril (lazy encode)", |b| {
+        let mut out = Vec::new();
+        b.iter(|| {
+            let mut seq = GifDecoder::<Rgb, _>::new()
+                .decode_sequence(RAW)
+                .unwrap()
+                .peekable();
+
+            out = Vec::new();
+            let mut encoder =
+                GifEncoder::new(&mut out, seq.peek().unwrap().as_ref().unwrap()).unwrap();
+
+            for frame in seq {
+                let frame = frame.unwrap().map_image(Image::not);
+                encoder.add_frame(&frame).unwrap();
+            }
+            encoder.finish().unwrap();
+        });
+        std::fs::write("benches/out/invert_ril_lazy.gif", &out).unwrap();
     });
 
     c.bench_function("invert_gif ril (for loop)", |b| {
+        let mut out = Vec::new();
         b.iter(|| {
-            let mut out = ImageSequence::<Rgb>::new();
+            let mut seq = ImageSequence::<Rgb>::new();
+            out = Vec::new();
 
-            for frame in ImageSequence::open("benches/invert_sample.gif").unwrap() {
-                out.push_frame(frame.unwrap().map_image(Image::not));
+            for frame in GifDecoder::new().decode_sequence(RAW).unwrap() {
+                seq.push_frame(frame.unwrap().map_image(Image::not));
             }
 
-            out.save_inferred("benches/out/invert_ril_for.gif").unwrap();
-        })
+            GifEncoder::encode_sequence(&seq, &mut out).unwrap();
+        });
+        std::fs::write("benches/out/invert_ril_for.gif", &out).unwrap();
     });
 
-    c.bench_function("invert_gif ril (raw)", |b| {
+    // Decoding as `Paletted8` keeps each frame as a byte of index per pixel, so inverting rewrites
+    // only the palettes and the index buffers are passed through to the encoder untouched.
+    c.bench_function("invert_gif ril (paletted)", |b| {
+        let mut out = Vec::new();
         b.iter(|| {
-            let mut decoder = DecodeOptions::new();
-            decoder.set_color_output(gif::ColorOutput::RGBA);
+            out = Vec::new();
+            let seq = GifDecoder::new()
+                .decode_sequence(RAW)
+                .unwrap()
+                .map(|frame| frame.unwrap().map_image(Image::not))
+                .collect::<ImageSequence<Paletted8<Rgb>>>();
 
-            let mut decoder = decoder
-                .read_info(std::fs::File::open("benches/invert_sample.gif").unwrap())
-                .unwrap();
-
-            let mut encoder = Encoder::new(
-                std::fs::File::create("benches/out/invert_ril_raw.gif").unwrap(),
-                decoder.width(),
-                decoder.height(),
-                &[],
-            )
-            .unwrap();
-
-            while let Some(frame) = decoder.read_next_frame().unwrap() {
-                let data = frame
-                    .buffer
-                    .chunks(4)
-                    .map(|p| Rgba {
-                        r: p[0],
-                        g: p[1],
-                        b: p[2],
-                        a: p[3],
-                    })
-                    .collect::<Vec<_>>();
-
-                let image = Image::<Rgba>::from_pixels(u32::from(decoder.width()), data);
-                let mut data = image
-                    .data
-                    .iter()
-                    .flat_map(|p| (!*p).as_bytes())
-                    .collect::<Vec<_>>();
-
-                let frame =
-                    gif::Frame::from_rgba_speed(decoder.width(), decoder.height(), &mut data, 30);
-
-                encoder.write_frame(&frame).unwrap();
-            }
-        })
+            GifEncoder::encode_sequence(&seq, &mut out).unwrap();
+        });
+        std::fs::write("benches/out/invert_ril_paletted.gif", &out).unwrap();
     });
 
     c.bench_function("invert_gif image-rs (low-level)", |b| {
+        let mut out = Vec::new();
         b.iter(|| {
-            let file = std::fs::File::open("benches/invert_sample.gif").unwrap();
-            let decoder = GifDecoder::new(file).unwrap();
-            let mut out =
-                GifEncoder::new(std::fs::File::create("benches/out/invert_image-rs.gif").unwrap());
+            use image::codecs::gif::{GifDecoder, GifEncoder};
+            use image::AnimationDecoder;
+
+            out = Vec::new();
+            let decoder = GifDecoder::new(RAW).unwrap();
+            let mut encoder = GifEncoder::new(&mut out);
 
             decoder.into_frames().for_each(|frame| {
                 let mut frame = frame.unwrap();
                 let buffer = frame.buffer_mut();
                 image::imageops::invert(buffer);
 
-                out.encode_frame(frame).unwrap();
+                encoder.encode_frame(frame).unwrap();
             });
-        })
+        });
+        std::fs::write("benches/out/invert_image-rs.gif", &out).unwrap();
     });
 
     c.finish();
