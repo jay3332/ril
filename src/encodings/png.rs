@@ -96,6 +96,8 @@ impl PngEncoderOptions {
 pub struct PngEncoder<P: Pixel, W: Write> {
     writer: png::Writer<W>,
     dimensions: (u32, u32),
+    animated: bool,
+    first_frame: bool,
     _marker: PhantomData<P>,
 }
 
@@ -173,6 +175,7 @@ impl<P: Pixel, W: Write> Encoder<P, W> for PngEncoder<P, W> {
         }
 
         let dimensions = (metadata.width(), metadata.height());
+        let animated = metadata.sequence().is_some();
         let config = metadata.config();
         encoder.set_adaptive_filter(config.adaptive_filter);
         encoder.set_filter(config.filter);
@@ -181,16 +184,31 @@ impl<P: Pixel, W: Write> Encoder<P, W> for PngEncoder<P, W> {
         Ok(Self {
             writer: encoder.write_header()?,
             dimensions,
+            animated,
+            first_frame: true,
             _marker: PhantomData,
         })
     }
 
     fn add_frame(&mut self, frame: &impl encode::FrameLike<P>) -> crate::Result<()> {
-        if (frame.image().dimensions()) != self.dimensions {
-            self.writer
-                .set_frame_dimension(frame.image().width(), frame.image().height())?;
-        }
         let image = frame.image();
+        let (width, height) = image.dimensions();
+        let (x, y) = frame.offset();
+
+        if self.first_frame && ((width, height) != self.dimensions || (x, y) != (0, 0)) {
+            return Err(Error::EncodingError(format!(
+                "the first frame of a PNG must cover the whole {}x{} canvas",
+                self.dimensions.0, self.dimensions.1,
+            )));
+        }
+        if self.animated {
+            // These persist across frames. The position has to be reset first, as the dimensions
+            // are validated against the current position.
+            self.writer.reset_frame_position()?;
+            self.writer.set_frame_dimension(width, height)?;
+            self.writer.set_frame_position(x, y)?;
+        }
+
         let data = if P::BIT_DEPTH == 1 {
             pack_bits(image)
         } else {
@@ -214,6 +232,7 @@ impl<P: Pixel, W: Write> Encoder<P, W> for PngEncoder<P, W> {
         }
 
         self.writer.write_image_data(&data)?;
+        self.first_frame = false;
         Ok(())
     }
 
@@ -402,7 +421,10 @@ impl<P: Pixel, R: Read> Iterator for ApngFrameIterator<P, R> {
         self.seq += 1;
         let fc = self.info().frame_control();
 
+        let (x, y) = fc.map_or((0, 0), |f| (f.x_offset, f.y_offset));
+
         Some(Ok(Frame::from_image(inner)
+            .with_offset(x, y)
             .with_delay(fc.map_or_else(Duration::default, |f| {
                 // The specification defines a denominator of 0 as 100
                 let denominator = if f.delay_den == 0 { 100 } else { f.delay_den };

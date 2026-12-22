@@ -36,6 +36,9 @@ mod sealed {
         fn image(&self) -> &Image<P>;
         fn delay(&self) -> Option<Duration>;
         fn disposal(&self) -> Option<DisposalMethod>;
+        fn offset(&self) -> (u32, u32) {
+            (0, 0)
+        }
     }
 
     impl<P: Pixel> FrameLike<P> for Image<P> {
@@ -59,6 +62,9 @@ mod sealed {
         }
         fn disposal(&self) -> Option<DisposalMethod> {
             Some(self.disposal())
+        }
+        fn offset(&self) -> (u32, u32) {
+            self.offset()
         }
     }
 }
@@ -89,12 +95,19 @@ impl<'a, C: Default, P: Pixel> HasEncoderMetadata<C, P> for &'a Image<P> {
     }
 }
 
+/// The smallest canvas size that the given frame fits in.
+fn frame_extent<P: Pixel>(frame: &Frame<P>) -> (u32, u32) {
+    let (x, y) = frame.offset();
+    let (width, height) = frame.image().dimensions();
+    (x.saturating_add(width), y.saturating_add(height))
+}
+
 impl<'a, C: Default, P: Pixel> HasEncoderMetadata<C, P> for &'a Frame<P> {
     fn width(&self) -> u32 {
-        self.image().width.get()
+        frame_extent(self).0
     }
     fn height(&self) -> u32 {
-        self.image().height.get()
+        frame_extent(self).1
     }
     fn sequence(&self) -> Option<(usize, LoopCount)> {
         Some((1, LoopCount::Infinite))
@@ -115,19 +128,19 @@ impl<'a, C: Default, P: Pixel> HasEncoderMetadata<C, P> for &'a Frame<P> {
 
 impl<'a, C: Default, P: Pixel> HasEncoderMetadata<C, P> for &'a ImageSequence<P> {
     fn width(&self) -> u32 {
-        self.first_frame()
+        self.iter()
+            .map(|frame| frame_extent(frame).0)
+            .max()
             .ok_or(Error::EmptyImageError)
             .unwrap()
-            .width
-            .get()
     }
 
     fn height(&self) -> u32 {
-        self.first_frame()
+        self.iter()
+            .map(|frame| frame_extent(frame).1)
+            .max()
             .ok_or(Error::EmptyImageError)
             .unwrap()
-            .height
-            .get()
     }
 
     fn sequence(&self) -> Option<(usize, LoopCount)> {
