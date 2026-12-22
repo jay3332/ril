@@ -145,26 +145,6 @@ impl From<std::io::Error> for Error {
     }
 }
 
-#[cfg(feature = "jpeg")]
-impl From<jpeg_decoder::Error> for Error {
-    fn from(err: jpeg_decoder::Error) -> Self {
-        match err {
-            jpeg_decoder::Error::Io(err) => Self::IoError(err),
-            err => Self::DecodingError(err.to_string()),
-        }
-    }
-}
-
-#[cfg(feature = "jpeg")]
-impl From<jpeg_encoder::EncodingError> for Error {
-    fn from(err: jpeg_encoder::EncodingError) -> Self {
-        match err {
-            jpeg_encoder::EncodingError::IoError(err) => Self::IoError(err),
-            err => Self::EncodingError(err.to_string()),
-        }
-    }
-}
-
 #[cfg(feature = "gif")]
 impl From<gif::EncodingError> for Error {
     fn from(err: gif::EncodingError) -> Self {

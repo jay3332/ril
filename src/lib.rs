@@ -519,7 +519,7 @@
     clippy::multiple_crate_versions // these come from dependencies, so they are not up to us
 )]
 
-#[cfg(feature = "png")]
+#[cfg(any(feature = "png", feature = "jpeg"))]
 mod codec;
 pub mod colors;
 pub mod draw;
