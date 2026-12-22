@@ -163,6 +163,9 @@ Versions prior to v0.7 are not tagged/released on GitHub.
   - This allows you to create a gradient from an iterator of colors or an iterator of `(color, position)` pairs
 - Add `Pixel::slice_as_bytes`, which returns the bytes of multiple pixels without copying them if possible
 - Add `Image::from_fill`
+- Add `{Linear, Radial, Conic}Gradient::with_exact`, which can be disabled to draw large gradients multiple times faster
+  with colors that are slightly off
+- Add `Fill::plot_row`, `Pixel::overlay_row`, and `Pixel::overlay_row_with`, which overlay multiple pixels at once
 - Add `LoopCount::count_or`
 - Add `Rgb[a]::from_u32`
 
@@ -188,6 +191,10 @@ Versions prior to v0.7 are not tagged/released on GitHub.
   - Colors between those of a gradient are now blended in linear RGB by default, as documented. If you relied on how
     this used to look, use `BlendMode::Rgb` instead
 - Fix filled circles, thick lines, and gradients on ellipses if they are cut off by the top or left edge of the image
+- Fix translucent ellipses and rounded lines blending some of their rows multiple times
+- Fix rectangles missing parts of their border if it reaches past the top or left edge of the image
+- Fix undefined behavior when drawing gradients that only have a single color
+- Fix rounding errors when converting some colors to `Luma`
 - Fix panics when inferring the format of short files, and when parsing hex codes with non-ASCII characters
 - The PNG encoder wrote palette entries in the palette color type's own representation, which
   produced a corrupt `PLTE` chunk for any palette whose color was not 3 bytes wide. Entries are now
@@ -201,6 +208,11 @@ Versions prior to v0.7 are not tagged/released on GitHub.
 - Encoding and resizing images no longer copies all of their pixels first if they are already stored as bytes
 - Pasting images is up to 5x faster, and blending `Rgba` pixels is up to 2x faster
 - Rotating, flipping, and cropping images is 1.5-5x faster
+- Inverting `Rgb` images is up to 7x faster, and brightening or darkening them is up to 50x faster
+- `Image::from_fn` is up to 5x faster, and converting between pixel types is up to 2x faster
+- Drawing rectangles, ellipses, and polygons is 3-60x faster
+- Drawing gradients is 7-12x faster, or 35-50x faster if they do not have to be exact
+- Encoding GIFs with few unique colors in each frame is up to 2.5x faster
 
 ## v0.10.3 (2024-09-23)
 - Fix GIF encoding issues as produced in [#38](https://github.com/jay3332/ril/issues/38)
