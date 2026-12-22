@@ -74,7 +74,7 @@ Additionally, we also plan to support the following pixel formats:
 have actual support 16-bit pixel formats in the future.
 
 ## Requirements
-MSRV (Minimum Supported Rust Version) is v1.61.0.
+MSRV (Minimum Supported Rust Version) is v1.75.0.
 
 ## Installation
 Add the following to your `Cargo.toml` dependencies:
@@ -82,7 +82,7 @@ Add the following to your `Cargo.toml` dependencies:
 ril = { version = "0", features = ["all"] }
 ```
 
-Or, you can run `cargo add ril --features=all` if you have Rust 1.62.0 or newer.
+Or, you can run `cargo add ril --features=all`.
 
 The above enables all features. See [Cargo Features](#cargo-features) for more information on how you can
 tune these features to reduce dependencies.
