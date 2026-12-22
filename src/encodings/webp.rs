@@ -104,7 +104,7 @@ fn encode_image<P: Pixel>(
         let mut writer = EncodedData(std::mem::zeroed());
         libwebp::WebPMemoryWriterInit(addr_of_mut!(writer.0));
 
-        (*picture).writer = Some(_wrapped);
+        (*picture).writer = Some(write_to_memory);
         (*picture).custom_ptr = addr_of_mut!(writer.0).cast();
 
         // SAFETY: images and views always have exactly `width * height` pixels, so the buffers passed below
@@ -144,7 +144,7 @@ fn encode_image<P: Pixel>(
     }
 }
 
-extern "C" fn _wrapped(
+extern "C" fn write_to_memory(
     data: *const u8,
     size: usize,
     picture: *const libwebp::WebPPicture,
