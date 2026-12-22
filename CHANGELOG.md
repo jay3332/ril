@@ -71,6 +71,14 @@ Versions prior to v0.7 are not tagged/released on GitHub.
 
 - The minimum supported Rust version is now v1.83.0.
 
+- All image encodings are now implemented in pure Rust as a part of this crate, so `png`, `jpeg-decoder`, `jpeg-encoder`,
+  `gif`, `libwebp-sys2`, and `color_quant` are no longer dependencies
+  - There is no longer anything to link to, and WebP now works on WebAssembly targets. The `all-pure` and
+    `static` features still exist, but the former is the same as `all` and the latter does nothing
+  - Encoding lossless WebP images now also keeps the colors of pixels that are entirely transparent
+  - Decoding a WebP animation as an image now returns its first frame instead of an error
+  - Images are quantized by a new algorithm instead of NeuQuant, so the resulting colors are different
+
 - Rename the `L` pixel type to `Luma`
   - `ril::pixel::L` is now `ril::pixel::Luma`
   - `ril::pixel::Dynamic::L` is now `ril::pixel::Dynamic::Luma`
@@ -172,7 +180,7 @@ Versions prior to v0.7 are not tagged/released on GitHub.
 
 ### Fixes
 
-- Require a version of `libwebp-sys2` which bundles a libwebp that is not vulnerable to CVE-2023-4863
+- WebP images are no longer decoded by a version of libwebp that is vulnerable to CVE-2023-4863
 - Fix decoding animated WebP images, which used memory that was already freed
 - Fix memory leaks and a double free in the WebP encoder
 - Fix undefined behavior when inverting `Rgb` pixels and when drawing lines
@@ -213,6 +221,8 @@ Versions prior to v0.7 are not tagged/released on GitHub.
 - `Image::from_fn` is up to 5x faster, and converting between pixel types is up to 2x faster
 - Drawing rectangles, ellipses, and polygons is 3-60x faster
 - Drawing gradients is 7-12x faster, or 35-50x faster if they do not have to be exact
+- Encoding PNGs, GIFs, and lossless WebPs, as well as decoding JPEGs, makes use of AVX2 and BMI2 on x86-64 processors
+  that support them, which is detected when running the program
 - Encoding GIFs with few unique colors in each frame is up to 2.5x faster
 
 ## v0.10.3 (2024-09-23)
