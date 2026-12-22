@@ -1,4 +1,4 @@
-use super::{color_bytes, ColorType};
+use super::{color_bytes, dimension_to_u16, ColorType};
 use crate::{
     encode::{self, Decoder, Encoder},
     Error, Image, ImageFormat, Pixel, Result, SingleFrameIterator,
@@ -102,6 +102,9 @@ impl<P: Pixel, W: Write> Encoder<P, W> for JpegEncoder<P, W> {
 
     fn add_frame(&mut self, frame: &impl encode::FrameLike<P>) -> Result<()> {
         let image = frame.image();
+        let width = dimension_to_u16(image.width(), "JPEG")?;
+        let height = dimension_to_u16(image.height(), "JPEG")?;
+
         let mut data = match self.native_color_type {
             ColorType::PaletteRgb => {
                 color_bytes(image, |p| p.as_rgb().as_bytes(), |c| c.as_rgb().as_bytes())?
@@ -128,12 +131,7 @@ impl<P: Pixel, W: Write> Encoder<P, W> for JpegEncoder<P, W> {
                 .expect("jpeg cannot encode multiple frames"),
             self.quality,
         );
-        encoder.encode(
-            &data,
-            frame.image().width() as u16,
-            frame.image().height() as u16,
-            self.color_type,
-        )?;
+        encoder.encode(&data, width, height, self.color_type)?;
         Ok(())
     }
 

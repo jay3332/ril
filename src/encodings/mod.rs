@@ -44,6 +44,17 @@ fn color_bytes<P: crate::Pixel, const N: usize>(
     Ok(out)
 }
 
+/// Converts an image dimension or offset for formats which store them as 16-bit integers.
+#[cfg(any(feature = "jpeg", feature = "gif"))]
+fn dimension_to_u16(value: u32, format: &str) -> crate::Result<u16> {
+    u16::try_from(value).map_err(|_| {
+        crate::Error::EncodingError(format!(
+            "{format} images cannot be larger than {max}x{max}, but received a dimension of {value}",
+            max = u16::MAX,
+        ))
+    })
+}
+
 #[derive(Copy, Clone, Debug, PartialEq, Eq, Hash)]
 pub enum ColorType {
     /// A single-channel pixel that holds one value, typically representing luminance. Typically
