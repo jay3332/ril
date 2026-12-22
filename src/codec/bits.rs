@@ -139,7 +139,7 @@ impl<'a> BitReader<'a> {
 
     /// Reads up to 32 bits, all of which have to be in the buffer.
     #[inline(always)]
-    pub fn take(&mut self, len: u32) -> u32 {
+    pub const fn take(&mut self, len: u32) -> u32 {
         let value = self.peek(len);
         self.consume(len);
         value
