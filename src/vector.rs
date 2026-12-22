@@ -65,7 +65,7 @@ impl<const N: usize, T> Vector<N, T> {
     /// # Panics
     /// Panics if the index is out of bounds.
     #[must_use]
-    pub fn get(&self, index: usize) -> T
+    pub const fn get(&self, index: usize) -> T
     where
         T: Copy,
     {

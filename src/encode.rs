@@ -96,7 +96,7 @@ impl<C: Default, P: Pixel> HasEncoderMetadata<C, P> for &Image<P> {
 }
 
 /// The smallest canvas size that the given frame fits in.
-fn frame_extent<P: Pixel>(frame: &Frame<P>) -> (u32, u32) {
+const fn frame_extent<P: Pixel>(frame: &Frame<P>) -> (u32, u32) {
     let (x, y) = frame.offset();
     let (width, height) = frame.image().dimensions();
     (x.saturating_add(width), y.saturating_add(height))

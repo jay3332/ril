@@ -1328,7 +1328,7 @@ impl<P: Pixel> Image<P> {
     /// Use this to share one palette between many images — a global color table across every frame
     /// of an animation, for instance — without copying it per frame.
     #[must_use]
-    pub fn palette_arc(&self) -> Option<&Arc<[P::Color]>> {
+    pub const fn palette_arc(&self) -> Option<&Arc<[P::Color]>> {
         self.palette.as_ref()
     }
 
