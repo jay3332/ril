@@ -20,9 +20,27 @@ fn test_new_rejects_overflowing_dimensions() {
 }
 
 #[test]
+#[should_panic(expected = "malformed data")]
+fn test_map_data_must_keep_the_length() {
+    let _ = Image::new(4, 4, Luma::new(0)).map_data(|mut data| {
+        data.truncate(1);
+        data
+    });
+}
+
+#[test]
 #[should_panic(expected = "outside of the image")]
 fn test_crop_must_be_in_bounds() {
     let _ = Image::new(4, 4, Luma::new(0)).cropped(0, 0, 4, 5);
+}
+
+#[test]
+fn test_data_accessors() {
+    let mut image = Image::from_pixels(2, [1, 2, 3, 4].map(Luma::new));
+    image.data_mut()[3] = Luma::new(9);
+
+    assert_eq!(image.data()[3], Luma::new(9));
+    assert_eq!(image.into_data(), [1, 2, 3, 9].map(Luma::new));
 }
 
 #[test]
