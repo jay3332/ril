@@ -1,6 +1,10 @@
 use crate::{
-    encode, encodings::color_bytes, pixel::pixels_from_bytes, ColorType, Decoder, DisposalMethod,
-    Encoder, Error, Frame, FrameIterator, Image, ImageFormat, ImageView, LoopCount, Pixel,
+    codec::webp::{self, Container, FrameInfo, ImageParts},
+    encode,
+    encodings::color_bytes,
+    pixel::pixels_from_vec,
+    ColorType, Decoder, DisposalMethod, Encoder, Error, Frame, FrameIterator, Image, ImageFormat,
+    ImageView, LoopCount, Pixel,
 };
 use libwebp_sys as libwebp;
 use std::{
@@ -293,31 +297,20 @@ impl<P: Pixel, W: Write> Encoder<P, W> for WebPMuxEncoder<P, W> {
     }
 }
 
-/// Decodes a single WebP bitstream.
-fn decode_image<P: Pixel>(data: &[u8]) -> crate::Result<Image<P>> {
-    let (mut width, mut height) = (0, 0);
+fn decoding_error(message: &str) -> Error {
+    Error::DecodingError(message.to_string())
+}
 
-    // SAFETY: on success, libwebp returns a buffer of `width * height` RGBA pixels, which has to be
-    // freed by us.
-    let pixels = unsafe {
-        let out_ptr = libwebp::WebPDecodeRGBA(
-            data.as_ptr(),
-            data.len() as _,
-            addr_of_mut!(width),
-            addr_of_mut!(height),
-        );
-        if out_ptr.is_null() {
-            return Err(Error::DecodingError("WebP decoding failed".to_string()));
-        }
-
-        let bytes = std::slice::from_raw_parts(out_ptr, width as usize * height as usize * 4);
-        let pixels = pixels_from_bytes(ColorType::Rgba, 8, 4, bytes);
-
-        libwebp::WebPFree(out_ptr.cast());
-        pixels?
+/// Decodes the image that is found in the given parts of a file.
+fn decode_image<P: Pixel>(data: &[u8], parts: &ImageParts) -> crate::Result<Image<P>> {
+    let image = webp::decode_image(data, parts).map_err(decoding_error)?;
+    let color_type = if image.has_alpha {
+        ColorType::Rgba
+    } else {
+        ColorType::Rgb
     };
-
-    Image::from_decoded(width as _, height as _, pixels, ImageFormat::WebP, None)
+    let pixels = pixels_from_vec(color_type, 8, image.data)?;
+    Image::from_decoded(image.width, image.height, pixels, ImageFormat::WebP, None)
 }
 
 /// An interface for decoding WebP images and animations.
@@ -347,51 +340,44 @@ impl<P: Pixel, R: Read> Decoder<P, R> for WebPDecoder<P, R> {
     fn decode(&mut self, mut stream: R) -> crate::Result<Image<P>> {
         let mut data = Vec::new();
         stream.read_to_end(&mut data)?;
-        decode_image(&data)
+        let container = Container::new(&data).map_err(decoding_error)?;
+        let frame = container.frames.first().ok_or(Error::EmptyImageError)?;
+        decode_image(&data, &frame.parts)
     }
 
     fn decode_sequence(&mut self, mut stream: R) -> crate::Result<Self::Sequence> {
-        let mut bytes = Vec::new();
-        stream.read_to_end(&mut bytes)?;
-
-        let data = libwebp::WebPData {
-            bytes: bytes.as_ptr(),
-            size: bytes.len() as _,
-        };
-        // SAFETY: `data` points to `bytes`, which is kept alive for as long as the demuxer is
-        let demuxer = unsafe { libwebp::WebPDemux(addr_of!(data)) };
-        if demuxer.is_null() {
-            return Err(Error::DecodingError("WebP decoding failed".to_string()));
-        }
+        let mut data = Vec::new();
+        stream.read_to_end(&mut data)?;
+        let container = Container::new(&data).map_err(decoding_error)?;
 
         Ok(WebPSequenceDecoder {
             _marker: PhantomData,
-            demuxer,
-            next_frame: 1,
-            _bytes: bytes,
+            loop_count: container.loop_count,
+            frames: container.frames,
+            next_frame: 0,
+            data,
         })
     }
 }
 
+/// Decodes the frames of a WebP animation one at a time.
 pub struct WebPSequenceDecoder<P: Pixel> {
     _marker: PhantomData<P>,
-    demuxer: *mut libwebp::WebPDemuxer,
-    /// The number of the next frame to decode, starting from 1.
-    next_frame: std::ffi::c_int,
-    /// The demuxer holds pointers into this buffer, so it must not be modified or dropped before
-    /// the demuxer is.
-    _bytes: Vec<u8>,
+    data: Vec<u8>,
+    loop_count: u16,
+    frames: Vec<FrameInfo>,
+    next_frame: usize,
 }
 
 impl<P: Pixel> FrameIterator<P> for WebPSequenceDecoder<P> {
     fn len(&self) -> u32 {
-        unsafe { libwebp::WebPDemuxGetI(self.demuxer, libwebp::WEBP_FF_FRAME_COUNT) as _ }
+        self.frames.len() as u32
     }
 
     fn loop_count(&self) -> LoopCount {
-        match unsafe { libwebp::WebPDemuxGetI(self.demuxer, libwebp::WEBP_FF_LOOP_COUNT) as _ } {
+        match self.loop_count {
             0 => LoopCount::Infinite,
-            n => LoopCount::Exactly(n),
+            n => LoopCount::Exactly(n.into()),
         }
     }
 }
@@ -399,37 +385,18 @@ impl<P: Pixel> FrameIterator<P> for WebPSequenceDecoder<P> {
 impl<P: Pixel> Iterator for WebPSequenceDecoder<P> {
     type Item = crate::Result<Frame<P>>;
 
-    #[allow(clippy::cast_sign_loss)]
     fn next(&mut self) -> Option<Self::Item> {
-        // SAFETY: the demuxer and the bytes it points to are both alive for as long as `self` is,
-        // and `iter` is only read from if libwebp reports that it found the frame.
-        unsafe {
-            let mut iter = std::mem::zeroed::<libwebp::WebPIterator>();
-            if libwebp::WebPDemuxGetFrame(self.demuxer, self.next_frame, addr_of_mut!(iter)) == 0 {
-                return None;
-            }
-            self.next_frame += 1;
-
-            let fragment = std::slice::from_raw_parts(iter.fragment.bytes, iter.fragment.size);
-            let frame = decode_image(fragment).map(|image| {
-                Frame::from_image(image)
-                    .with_offset(iter.x_offset as _, iter.y_offset as _)
-                    .with_delay(Duration::from_millis(iter.duration as _))
-                    .with_disposal(match iter.dispose_method {
-                        libwebp::WEBP_MUX_DISPOSE_BACKGROUND => DisposalMethod::Background,
-                        _ => DisposalMethod::None,
-                    })
-            });
-
-            libwebp::WebPDemuxReleaseIterator(addr_of_mut!(iter));
-            Some(frame)
-        }
-    }
-}
-
-impl<P: Pixel> Drop for WebPSequenceDecoder<P> {
-    fn drop(&mut self) {
-        // SAFETY: the demuxer is owned by this decoder and is not freed anywhere else
-        unsafe { libwebp::WebPDemuxDelete(self.demuxer) }
+        let info = self.frames.get(self.next_frame)?;
+        self.next_frame += 1;
+        Some(decode_image(&self.data, &info.parts).map(|image| {
+            Frame::from_image(image)
+                .with_offset(info.x, info.y)
+                .with_delay(Duration::from_millis(info.duration.into()))
+                .with_disposal(if info.is_disposed {
+                    DisposalMethod::Background
+                } else {
+                    DisposalMethod::None
+                })
+        }))
     }
 }
