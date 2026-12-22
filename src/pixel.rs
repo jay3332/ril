@@ -28,6 +28,35 @@ macro_rules! map_colors_per_pixel {
     };
 }
 
+/// Creates pixels by applying a function to each item.
+///
+/// Every pixel is stored through [`Pixel::store`], unlike when collecting an iterator. This is what
+/// allows these loops to be vectorized for [`Rgb`].
+pub(crate) fn collect_mapped<T, P: Pixel>(
+    items: impl ExactSizeIterator<Item = T>,
+    mut f: impl FnMut(T) -> P,
+) -> Vec<P> {
+    let mut pixels = Vec::with_capacity(items.len());
+    extend_mapped(&mut pixels, items, &mut f);
+    pixels
+}
+
+/// Same as [`collect_mapped`], but adds the pixels to an existing vector.
+pub(crate) fn extend_mapped<T, P: Pixel>(
+    pixels: &mut Vec<P>,
+    items: impl ExactSizeIterator<Item = T>,
+    mut f: impl FnMut(T) -> P,
+) {
+    pixels.reserve(items.len());
+    let mut added = 0;
+    for (slot, item) in pixels.spare_capacity_mut().iter_mut().zip(items) {
+        f(item).store(slot.write(P::default()));
+        added += 1;
+    }
+    // SAFETY: exactly this many pixels after the previous ones were just written
+    unsafe { pixels.set_len(pixels.len() + added) }
+}
+
 mod sealed {
     use super::{BitPixel, Dynamic, Luma, NoOp, Paletted8, Rgb, Rgba, TrueColor};
     pub trait Sealed {}
@@ -192,6 +221,15 @@ pub trait Pixel: Copy + Clone + Debug + Default + PartialEq + Eq + Hash + MaybeS
             bytes.extend_from_slice(pixel.as_bytes().as_ref());
         }
         Cow::Owned(bytes)
+    }
+
+    /// Stores this pixel at the given place, which is the same as assigning it.
+    ///
+    /// This only exists since assigning an entire [`Rgb`] at once cannot be vectorized.
+    #[doc(hidden)]
+    #[inline]
+    fn store(self, target: &mut Self) {
+        *target = self;
     }
 
     /// Merges this pixel with the given overlay pixel, taking into account alpha.
@@ -808,7 +846,27 @@ impl Pixel for Rgb {
         }
     }
 
-    map_colors_per_pixel!();
+    // This is the same as `map_colors_per_pixel`, but assigns each channel on its own. Copying all
+    // 3 bytes at once prevents the loop from being vectorized, which is up to 50x slower.
+    fn map_colors_in_place(image: &mut Image<Self>, mut f: impl FnMut(Self::Color) -> Self::Color) {
+        for pixel in &mut *image.data {
+            let Self { r, g, b } = f(Self {
+                r: pixel.r,
+                g: pixel.g,
+                b: pixel.b,
+            });
+            pixel.r = r;
+            pixel.g = g;
+            pixel.b = b;
+        }
+    }
+
+    #[inline]
+    fn store(self, target: &mut Self) {
+        target.r = self.r;
+        target.g = self.g;
+        target.b = self.b;
+    }
 
     fn from_raw_parts_paletted<P: Pixel>(
         color_type: ColorType,
