@@ -570,6 +570,11 @@ fn rescale_subpixels(source_depth: u8, target_depth: u8, data: &[u8]) -> Result<
     Ok(Cow::Owned(out))
 }
 
+/// Divides the product of two 8-bit values by 255, rounding to nearest.
+const fn div_255(value: u32) -> u8 {
+    ((value + 127) / 255) as u8
+}
+
 /// Creates pixels from a contiguous buffer of components, each pixel being `pixel_size` bytes.
 #[allow(dead_code)] // only used by decoders
 pub(crate) fn pixels_from_bytes<P: Pixel>(
@@ -712,8 +717,7 @@ impl Pixel for Luma {
         let alpha = alpha as u32;
         let sum = self.0 as u32 * (255 - alpha) + other.0 as u32 * alpha;
 
-        // Divide by 255, rounding to nearest
-        Self(((sum + 127) / 255) as u8)
+        Self(div_255(sum))
     }
 
     fn from_dynamic(dynamic: Dynamic) -> Self {
@@ -1101,54 +1105,48 @@ impl Pixel for Rgba {
         [self.r, self.g, self.b, self.a]
     }
 
-    // TODO: SIMD could speed this up significantly
     #[allow(clippy::cast_lossless)]
     #[inline]
     fn merge(self, other: Self) -> Self {
-        // Optimize for common cases
-        if other.a == 255 {
-            return other;
-        } else if other.a == 0 {
+        let (base_a, overlay_a) = (self.a as u32, other.a as u32);
+        let inverse_a = 255 - overlay_a;
+
+        // Most images are opaque, in which case the result does not have to be divided by its alpha
+        if base_a == 255 {
+            let blend = |base: u8, overlay: u8| {
+                div_255(base as u32 * inverse_a + overlay as u32 * overlay_a)
+            };
+            return Self {
+                r: blend(self.r, other.r),
+                g: blend(self.g, other.g),
+                b: blend(self.b, other.b),
+                a: 255,
+            };
+        }
+        if overlay_a == 0 {
             return self;
         }
 
-        let (base_r, base_g, base_b, base_a) = (
-            self.r as f32 / 255.,
-            self.g as f32 / 255.,
-            self.b as f32 / 255.,
-            self.a as f32 / 255.,
-        );
-
-        let (overlay_r, overlay_g, overlay_b, overlay_a) = (
-            other.r as f32 / 255.,
-            other.g as f32 / 255.,
-            other.b as f32 / 255.,
-            other.a as f32 / 255.,
-        );
-
-        let a_diff = 1. - overlay_a;
-        let a = a_diff.mul_add(base_a, overlay_a);
-
-        let a_ratio = a_diff * base_a;
-        let r = a_ratio.mul_add(base_r, overlay_a * overlay_r) / a;
-        let g = a_ratio.mul_add(base_g, overlay_a * overlay_g) / a;
-        let b = a_ratio.mul_add(base_b, overlay_a * overlay_b) / a;
-
+        // These weights, and hence the resulting alpha, are scaled by 255
+        let (base_weight, overlay_weight) = (base_a * inverse_a, overlay_a * 255);
+        let total = base_weight + overlay_weight;
+        let blend = |base: u8, overlay: u8| {
+            let sum = base as u32 * base_weight + overlay as u32 * overlay_weight;
+            ((sum + total / 2) / total) as u8
+        };
         Self {
-            r: (r * 255.) as u8,
-            g: (g * 255.) as u8,
-            b: (b * 255.) as u8,
-            a: (a * 255.) as u8,
+            r: blend(self.r, other.r),
+            g: blend(self.g, other.g),
+            b: blend(self.b, other.b),
+            a: div_255(total),
         }
     }
 
     #[allow(clippy::cast_lossless)]
-    #[inline]
     fn merge_with_alpha(self, other: Self, alpha: u8) -> Self {
-        self.merge(other.with_alpha((other.a as f32 * (alpha as f32 / 255.)) as u8))
+        self.merge(other.with_alpha(div_255(other.a as u32 * alpha as u32)))
     }
 
-    #[inline]
     fn overlay_with_alpha(self, other: Self, mode: OverlayMode, alpha: u8) -> Self {
         match mode {
             OverlayMode::Replace => other.with_alpha(alpha),
