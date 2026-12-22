@@ -306,7 +306,9 @@ inline_doc! {
         RadialGradientCover,
     };
     pub use fill::{Fill, IntoFill};
-    pub use filter::{Convolution, DynamicKernel, Filter, StaticKernel};
+    pub use filter::{
+        BoxBlur, Convolution, DynamicKernel, Filter, GaussianBlur, Median, Sobel, StaticKernel, UnsharpMask,
+    };
     pub use format::ImageFormat;
     pub use palette::{PaletteMap, PaletteResolver, Resolved};
     pub use pixel::{
@@ -339,12 +341,13 @@ inline_doc! {
 /// ```
 pub mod prelude {
     pub use super::{
-        Alpha, Banded, BitPixel, Border, BorderPosition, ColorType, Convolution, Decoder,
+        Alpha, Banded, BitPixel, Border, BorderPosition, BoxBlur, ColorType, Convolution, Decoder,
         DisposalMethod, Draw, Dynamic, DynamicKernel, DynamicSubpixel, Ellipse, Encoder,
-        EncoderMetadata, Fill, Filter, Frame, FrameIterator, FromVector, Image, ImageFormat,
-        ImageSequence, ImageView, ImageViewMut, IntoFill, IntoVector, Line, LoopCount, Luma,
-        OverlayMode, PaletteMap, PaletteResolver, Paletted, Paletted8, Paste, Pixel, Polygon,
-        Rectangle, Resolved, Rgb, Rgba, SingleFrameIterator, StaticKernel, TrueColor, Vector,
+        EncoderMetadata, Fill, Filter, Frame, FrameIterator, FromVector, GaussianBlur, Image,
+        ImageFormat, ImageSequence, ImageView, ImageViewMut, IntoFill, IntoVector, Line, LoopCount,
+        Luma, Median, OverlayMode, PaletteMap, PaletteResolver, Paletted, Paletted8, Paste, Pixel,
+        Polygon, Rectangle, Resolved, Rgb, Rgba, SingleFrameIterator, Sobel, StaticKernel,
+        TrueColor, UnsharpMask, Vector,
     };
 
     #[cfg(feature = "resize")]

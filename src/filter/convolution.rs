@@ -42,6 +42,20 @@ fn load_row<P: Channels>(source: &[P], left: usize, alpha: AlphaMode, dest: &mut
     }
 }
 
+/// Undoes the weighting of colors by [`load_row`].
+pub(super) fn unweight_row<P: Channels>(row: &mut [f32]) {
+    if P::HAS_ALPHA {
+        for pixel in row.chunks_exact_mut(P::CHANNELS) {
+            let (alpha, colors) = pixel.split_last_mut().unwrap();
+            *alpha = alpha.clamp(0.0, 255.0);
+            let factor = if *alpha > 0.0 { 255.0 / *alpha } else { 0.0 };
+            for color in colors {
+                *color *= factor;
+            }
+        }
+    }
+}
+
 /// Turns channels that were read using [`load_row`] back into pixels. `source` are the pixels before
 /// filtering them.
 pub(super) fn store_row<P: Channels>(
@@ -51,15 +65,8 @@ pub(super) fn store_row<P: Channels>(
     bias: f32,
     out: &mut Vec<P>,
 ) {
-    if P::HAS_ALPHA && alpha == AlphaMode::Weighted {
-        for pixel in row.chunks_exact_mut(P::CHANNELS) {
-            let (alpha, colors) = pixel.split_last_mut().unwrap();
-            *alpha = alpha.clamp(0.0, 255.0);
-            let factor = if *alpha > 0.0 { 255.0 / *alpha } else { 0.0 };
-            for color in colors {
-                *color *= factor;
-            }
-        }
+    if alpha == AlphaMode::Weighted {
+        unweight_row::<P>(row);
     }
 
     out.extend(
@@ -185,7 +192,10 @@ pub(super) fn convolve_rows<P: Channels, K: Kernel, const N: usize>(
 
     let taps = kernels.map(|kernel| collect_taps(kernel, P::CHANNELS));
     let mut sums: [_; N] = std::array::from_fn(|_| vec![0.0; width * P::CHANNELS]);
-    let mut rows = RowCache::new((width + kernel_width - 1) * P::CHANNELS, kernel_height);
+    let mut rows = RowCache::new(
+        (width + kernel_width - 1) * P::CHANNELS,
+        kernel_height.min(image.height() as usize),
+    );
 
     let last = image.height() as usize - 1;
     for y in 0..image.height() {
@@ -202,6 +212,52 @@ pub(super) fn convolve_rows<P: Channels, K: Kernel, const N: usize>(
             apply_taps(taps, |row| rows.get(resolve(row)), sums);
         }
         f(y, &mut sums);
+    }
+}
+
+/// Convolves each axis of an image with the same weights, one after the other. This is the same as
+/// convolving it with a kernel of `weights.len()` rows and columns, but a lot less work.
+///
+/// Colors are weighted by their alpha.
+pub(super) fn convolve_axes<P: Channels>(
+    image: ImageView<'_, P>,
+    weights: &[f32],
+    mut f: impl FnMut(u32, &mut [f32]),
+) {
+    let radius = weights.len() / 2;
+    let (width, height) = (image.width() as usize, image.height() as usize);
+    let to_taps = |f: fn(usize, usize) -> (usize, usize)| {
+        let taps = weights.iter().enumerate().map(|(i, &weight)| {
+            let (row, offset) = f(i, P::CHANNELS);
+            Tap {
+                weight,
+                row,
+                offset,
+            }
+        });
+        taps.collect::<Vec<_>>()
+    };
+    let horizontal = to_taps(|i, channels| (0, i * channels));
+    let vertical = to_taps(|i, _| (i, 0));
+
+    let mut source = vec![0.0; (width + weights.len() - 1) * P::CHANNELS];
+    let mut sums = vec![0.0; width * P::CHANNELS];
+    // Rows that were already convolved horizontally
+    let mut rows = RowCache::new(sums.len(), weights.len().min(height));
+
+    for y in 0..height {
+        // The first and last rows are repeated for everything outside of the image
+        let resolve = |row: usize| (y + row).saturating_sub(radius).min(height - 1);
+
+        for row in resolve(0)..=resolve(weights.len() - 1) {
+            rows.load(row, |dest| {
+                let pixels = image.row(row as u32);
+                load_row(pixels, radius, AlphaMode::Weighted, &mut source);
+                apply_taps(&horizontal, |_| &source, dest);
+            });
+        }
+        apply_taps(&vertical, |row| rows.get(resolve(row)), &mut sums);
+        f(y as u32, &mut sums);
     }
 }
 
@@ -332,6 +388,55 @@ impl<P: Channels, K: Kernel> Filter<P> for Convolution<K> {
         let mut data = Vec::with_capacity(image.width() as usize * image.height() as usize);
         convolve_rows(image, [&self.kernel], self.alpha, |y, [sums]| {
             store_row(sums, image.row(y), self.alpha, self.bias, &mut data);
+        });
+        image.with_data(data)
+    }
+}
+
+/// Finds the edges of an image using the Sobel operator. The larger the difference between
+/// neighboring pixels is, the brighter the resulting pixel is.
+///
+/// Edges are detected separately for each channel, except for alpha which is not changed. Convert
+/// the image to [`Luma`] first if you want a grayscale result.
+///
+/// # Example
+/// ```no_run
+/// # use ril::prelude::*;
+/// # fn main() -> ril::Result<()> {
+/// Image::<Rgb>::open("sample.png")?
+///     .convert::<Luma>()
+///     .filtered(&Sobel)
+///     .save_inferred("edges.png")?;
+/// # Ok(())
+/// # }
+/// ```
+///
+/// # See Also
+/// * [`StaticKernel::SOBEL_X`] and [`StaticKernel::SOBEL_Y`] for only finding edges in a single
+///   direction
+///
+/// [`Luma`]: crate::Luma
+#[derive(Copy, Clone, Debug, Default, PartialEq, Eq)]
+pub struct Sobel;
+
+impl<P: Channels> Filter<P> for Sobel {
+    type Output = P;
+
+    fn apply_pixel(&self, image: ImageView<'_, P>, x: u32, y: u32) -> Self::Output {
+        apply_to_neighborhood(self, image, (x, y), (1, 1, 1, 1))
+    }
+
+    #[allow(clippy::suboptimal_flops, clippy::imprecise_flops)] // `hypot` is far slower than this
+    fn apply_image(&self, image: ImageView<'_, P>) -> Image<Self::Output> {
+        let kernels = [&StaticKernel::SOBEL_X, &StaticKernel::SOBEL_Y];
+        let alpha = AlphaMode::Preserved;
+
+        let mut data = Vec::with_capacity(image.width() as usize * image.height() as usize);
+        convolve_rows(image, kernels, alpha, |y, [horizontal, vertical]| {
+            for (x, y) in horizontal.iter_mut().zip(vertical) {
+                *x = (*x * *x + *y * *y).sqrt();
+            }
+            store_row(horizontal, image.row(y), alpha, 0.0, &mut data);
         });
         image.with_data(data)
     }
