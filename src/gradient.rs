@@ -84,6 +84,10 @@ fn into_colorgrad<P: Pixel>(
     check_positions(&colors);
     // SAFETY: The preconditions are met.
     unsafe { normalize_positions(&mut colors) };
+    // At least two positions are required to build a gradient
+    if let [(color, _)] = colors[..] {
+        colors = vec![(color, 0.0), (color, 1.0)];
+    }
 
     let (colors, positions): (Vec<_>, Vec<_>) = colors
         .into_iter()
@@ -348,8 +352,7 @@ impl<P: Pixel> IntoFill for LinearGradient<P> {
             height: 0.0,
             half_width: 0.0,
             half_height: 0.0,
-            // SAFETY: validated by `check_positions` and `normalize_positions`.
-            gradient: unsafe { clone_gradient.build().unwrap_unchecked() },
+            gradient: clone_gradient.build().expect("invalid gradient"),
             clone_gradient,
             _marker: PhantomData,
         }
@@ -544,8 +547,7 @@ impl<P: Pixel> IntoFill for RadialGradient<P> {
             ratio: 0.0,
             position: self.position,
             cover: self.cover,
-            // SAFETY: validated by `check_positions` and `normalize_positions`.
-            gradient: unsafe { clone_gradient.build().unwrap_unchecked() },
+            gradient: clone_gradient.build().expect("invalid gradient"),
             clone_gradient,
             _marker: PhantomData,
         }
@@ -723,8 +725,7 @@ impl<P: Pixel> IntoFill for ConicGradient<P> {
             cy,
             angle: self.angle,
             position: self.position,
-            // SAFETY: validated by `check_positions` and `normalize_positions`.
-            gradient: unsafe { clone_gradient.build().unwrap_unchecked() },
+            gradient: clone_gradient.build().expect("invalid gradient"),
             clone_gradient,
             _marker: PhantomData,
         }
