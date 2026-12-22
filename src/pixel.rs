@@ -223,6 +223,15 @@ pub trait Pixel: Copy + Clone + Debug + Default + PartialEq + Eq + Hash + MaybeS
         Cow::Owned(bytes)
     }
 
+    /// Loads this pixel, which is the same as copying it.
+    ///
+    /// This only exists since copying an entire [`Rgb`] at once cannot be vectorized.
+    #[doc(hidden)]
+    #[inline]
+    fn load(&self) -> Self {
+        *self
+    }
+
     /// Stores this pixel at the given place, which is the same as assigning it.
     ///
     /// This only exists since assigning an entire [`Rgb`] at once cannot be vectorized.
@@ -273,6 +282,11 @@ pub trait Pixel: Copy + Clone + Debug + Default + PartialEq + Eq + Hash + MaybeS
     /// This is the same as calling [`Self::overlay`] on each of them, but can be faster.
     #[inline]
     fn overlay_row(row: &mut [Self], other: &[Self], mode: OverlayMode) {
+        if mode == OverlayMode::Replace {
+            let len = row.len().min(other.len());
+            row[..len].copy_from_slice(&other[..len]);
+            return;
+        }
         for (pixel, other) in row.iter_mut().zip(other) {
             *pixel = pixel.overlay(*other, mode);
         }
@@ -655,6 +669,131 @@ const fn div_255(value: u32) -> u8 {
     ((value + 127) / 255) as u8
 }
 
+/// Whether a pixel is made up of nothing but 8-bit channels, in the order of its color type. All of these
+/// are types of this crate, and they are `repr(C)` or `repr(transparent)`.
+const fn is_channels<P: Pixel>() -> bool {
+    P::SEALED
+        && P::BIT_DEPTH == 8
+        && matches!(
+            P::COLOR_TYPE,
+            ColorType::Luma | ColorType::Rgb | ColorType::Rgba
+        )
+        && size_of::<P>() == P::COLOR_TYPE.channels()
+}
+
+/// Returns the bytes that pixels are made up of, or `None` if they are not just made up of channels.
+fn channels_of<P: Pixel>(pixels: &[P]) -> Option<&[u8]> {
+    // SAFETY: this type only consists of `u8`s without any padding
+    is_channels::<P>()
+        .then(|| unsafe { std::slice::from_raw_parts(pixels.as_ptr().cast(), size_of_val(pixels)) })
+}
+
+/// Turns channels into pixels without copying them, or returns them back if that is not possible.
+fn pixels_from_channels<P: Pixel>(
+    color_type: ColorType,
+    bytes: Vec<u8>,
+) -> std::result::Result<Vec<P>, Vec<u8>> {
+    if !is_channels::<P>() || color_type != P::COLOR_TYPE {
+        return Err(bytes);
+    }
+    let len = bytes.len() / size_of::<P>();
+    assert_eq!(bytes.len() % size_of::<P>(), 0, "malformed data");
+    let bytes = Box::into_raw(bytes.into_boxed_slice());
+    // SAFETY: this type only consists of `u8`s without any padding, and the allocation has the same
+    // size and alignment as one of `len` pixels
+    Ok(unsafe { Vec::from_raw_parts(bytes.cast(), len, len) })
+}
+
+/// Converts between channels of the most common types, or returns `None` for all others.
+///
+/// Every channel is accessed separately, which is what allows for this to be vectorized. That is not the
+/// case for functions that receive or return entire pixels.
+fn convert_channels(source: &[u8], from: ColorType, to: ColorType) -> Option<Vec<u8>> {
+    fn convert<const N: usize, const M: usize>(
+        source: &[u8],
+        f: impl Fn(&[u8; N], &mut [u8; M]),
+    ) -> Vec<u8> {
+        let len = source.len() / N * M;
+        let mut out = Vec::with_capacity(len);
+        let slots = out.spare_capacity_mut()[..len].chunks_exact_mut(M);
+        for (slot, source) in slots.zip(source.chunks_exact(N)) {
+            // SAFETY: the slot is exactly this large, and all closures below only write to it
+            f(source.try_into().unwrap(), unsafe {
+                &mut *slot.as_mut_ptr().cast()
+            });
+        }
+        // SAFETY: the closures below initialize every channel
+        unsafe { out.set_len(len) }
+        out
+    }
+
+    Some(match (from, to) {
+        (ColorType::Rgb, ColorType::Rgba) => convert(source, |&[r, g, b], out: &mut [u8; 4]| {
+            out[0] = r;
+            out[1] = g;
+            out[2] = b;
+            out[3] = 255;
+        }),
+        (ColorType::Rgba, ColorType::Rgb) => convert(source, |&[r, g, b, _], out: &mut [u8; 3]| {
+            out[0] = r;
+            out[1] = g;
+            out[2] = b;
+        }),
+        (ColorType::Rgb, ColorType::Luma) => convert(source, |&[r, g, b], out: &mut [u8; 1]| {
+            out[0] = luminance(r, g, b);
+        }),
+        (ColorType::Rgba, ColorType::Luma) => {
+            convert(source, |&[r, g, b, _], out: &mut [u8; 1]| {
+                out[0] = luminance(r, g, b);
+            })
+        }
+        (ColorType::Luma, ColorType::Rgb) => convert(source, |&[l], out: &mut [u8; 3]| {
+            out[0] = l;
+            out[1] = l;
+            out[2] = l;
+        }),
+        (ColorType::Luma, ColorType::Rgba) => convert(source, |&[l], out: &mut [u8; 4]| {
+            out[0] = l;
+            out[1] = l;
+            out[2] = l;
+            out[3] = 255;
+        }),
+        _ => return None,
+    })
+}
+
+/// Converts pixels into another type.
+pub(crate) fn convert_pixels<P: Pixel, T: Pixel + From<P>>(pixels: &[P]) -> Vec<T> {
+    if is_channels::<T>() {
+        let converted = channels_of(pixels)
+            .and_then(|bytes| convert_channels(bytes, P::COLOR_TYPE, T::COLOR_TYPE))
+            .and_then(|bytes| pixels_from_channels(T::COLOR_TYPE, bytes).ok());
+        if let Some(pixels) = converted {
+            return pixels;
+        }
+    }
+    collect_mapped(pixels.iter(), |pixel| T::from(pixel.load()))
+}
+
+/// Same as [`pixels_from_bytes`], but avoids copying the data if possible.
+#[allow(dead_code)] // only used by decoders
+pub(crate) fn pixels_from_vec<P: Pixel>(
+    color_type: ColorType,
+    bit_depth: u8,
+    data: Vec<u8>,
+) -> Result<Vec<P>> {
+    let data = if bit_depth == 8 {
+        match pixels_from_channels(color_type, data) {
+            Ok(pixels) => return Ok(pixels),
+            Err(data) => data,
+        }
+    } else {
+        data
+    };
+    let pixel_size = color_type.channels() * usize::from(bit_depth.div_ceil(8));
+    pixels_from_bytes(color_type, bit_depth, pixel_size, &data)
+}
+
 /// Creates pixels from a contiguous buffer of components, each pixel being `pixel_size` bytes.
 #[allow(dead_code)] // only used by decoders
 pub(crate) fn pixels_from_bytes<P: Pixel>(
@@ -668,6 +807,14 @@ pub(crate) fn pixels_from_bytes<P: Pixel>(
         bit_depth: u8,
         data: &[u8],
     ) -> Result<Vec<P>> {
+        if bit_depth == 8 && is_channels::<P>() {
+            let converted = convert_channels(data, color_type, P::COLOR_TYPE)
+                .and_then(|bytes| pixels_from_channels(P::COLOR_TYPE, bytes).ok());
+            if let Some(pixels) = converted {
+                return Ok(pixels);
+            }
+        }
+
         let chunks = data.chunks_exact(N);
         if color_type == P::COLOR_TYPE && bit_depth == 8 && P::BIT_DEPTH == 8 {
             return Ok(chunks.map(P::from_bytes).collect());
@@ -888,6 +1035,15 @@ impl Pixel for Rgb {
     }
 
     #[inline]
+    fn load(&self) -> Self {
+        Self {
+            r: self.r,
+            g: self.g,
+            b: self.b,
+        }
+    }
+
+    #[inline]
     fn store(self, target: &mut Self) {
         target.r = self.r;
         target.g = self.g;
@@ -1093,6 +1249,14 @@ impl Pixel for Rgba {
     type Subpixel = u8;
     type Color = Self;
     type Data = [u8; 4];
+
+    #[inline]
+    fn store(self, target: &mut Self) {
+        target.r = self.r;
+        target.g = self.g;
+        target.b = self.b;
+        target.a = self.a;
+    }
 
     #[inline]
     fn map_subpixels<F, A>(self, f: F, a: A) -> Self
@@ -1825,11 +1989,16 @@ impl From<Luma> for BitPixel {
     }
 }
 
+/// Calculates how bright a color is perceived as.
+#[inline]
+const fn luminance(r: u8, g: u8, b: u8) -> u8 {
+    ((r as u32 * 299 + g as u32 * 587 + b as u32 * 114) / 1000) as u8
+}
+
 impl From<Rgb> for Luma {
     #[inline]
     fn from(Rgb { r, g, b }: Rgb) -> Self {
-        let (r, g, b) = (u32::from(r), u32::from(g), u32::from(b));
-        Self(((r * 299 + g * 587 + b * 114) / 1000) as u8)
+        Self(luminance(r, g, b))
     }
 }
 
