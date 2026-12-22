@@ -51,7 +51,7 @@ impl<P: Pixel> Frame<P> {
     }
 
     /// Sets the frame delay to the given duration in place.
-    pub fn set_delay(&mut self, delay: Duration) {
+    pub const fn set_delay(&mut self, delay: Duration) {
         self.delay = delay;
     }
 
@@ -63,7 +63,7 @@ impl<P: Pixel> Frame<P> {
     }
 
     /// Sets the disposal method for this frame in place.
-    pub fn set_disposal(&mut self, disposal: DisposalMethod) {
+    pub const fn set_disposal(&mut self, disposal: DisposalMethod) {
         self.disposal = disposal;
     }
 
@@ -92,7 +92,7 @@ impl<P: Pixel> Frame<P> {
     }
 
     /// Returns a mutable reference to the image this frame contains.
-    pub fn image_mut(&mut self) -> &mut Image<P> {
+    pub const fn image_mut(&mut self) -> &mut Image<P> {
         &mut self.inner
     }
 
@@ -116,7 +116,7 @@ impl<P: Pixel> Frame<P> {
     }
 
     /// Sets the position of the top-left corner of this frame on the canvas of the animation.
-    pub fn set_offset(&mut self, x: u32, y: u32) {
+    pub const fn set_offset(&mut self, x: u32, y: u32) {
         self.offset = (x, y);
     }
 
@@ -481,7 +481,7 @@ impl<P: Pixel> ImageSequence<P> {
     }
 
     /// Sets how many times this image sequence loops for in place.
-    pub fn set_loop_count(&mut self, loops: LoopCount) {
+    pub const fn set_loop_count(&mut self, loops: LoopCount) {
         self.loops = loops;
     }
 
