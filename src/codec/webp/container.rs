@@ -32,7 +32,7 @@ pub struct Container {
     pub frames: Vec<(FrameInfo, ImageParts)>,
 }
 
-fn read_u24(data: &[u8]) -> u32 {
+const fn read_u24(data: &[u8]) -> u32 {
     u32::from_le_bytes([data[0], data[1], data[2], 0])
 }
 
