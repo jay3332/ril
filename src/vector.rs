@@ -6,6 +6,10 @@
 //! A fixed-size pixel can usually be represented as a vector, as long as it implements
 //! [`IntoVector`].
 
+// Operator bounds are kept in their own `where` clause, apart from `Copy`, so that all of the operator
+// implementations read the same.
+#![allow(clippy::type_repetition_in_bounds)]
+
 use num_traits::{ConstOne, ConstZero, Num, SaturatingAdd, SaturatingMul, Zero};
 use std::ops::{Add, AddAssign, Index, IndexMut, Mul, MulAssign, Sub};
 

@@ -257,7 +257,8 @@
     clippy::module_name_repetitions,
     clippy::similar_names,
     clippy::many_single_char_names,
-    clippy::doc_markdown
+    clippy::doc_markdown,
+    clippy::multiple_crate_versions // these come from dependencies, so they are not up to us
 )]
 
 pub mod colors;
