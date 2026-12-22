@@ -167,7 +167,9 @@ pub trait Pixel: Copy + Clone + Debug + Default + PartialEq + Eq + Hash + MaybeS
 
         if P::SEALED && P::COLOR_TYPE == ColorType::Dynamic {
             // SAFETY: upheld by the `Sealed` trait
-            Ok(Self::from_dynamic(unsafe { *(pixel as *const P).cast() }))
+            Ok(Self::from_dynamic(unsafe {
+                *std::ptr::from_ref::<P>(pixel).cast()
+            }))
         } else {
             Self::from_raw_parts(P::COLOR_TYPE, P::BIT_DEPTH, pixel.as_bytes().as_ref())
         }
