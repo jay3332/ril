@@ -139,6 +139,47 @@ impl Hasher for ColorHasher {
     }
 }
 
+/// Finds all unique colors, which are packed into [`u32`]s, in the order they first appear in.
+/// Returns them along with the index of each color, or `None` if there are more than `max` colors.
+pub(crate) fn index_colors(
+    colors: impl ExactSizeIterator<Item = u32>,
+    max: usize,
+) -> Option<(Vec<u32>, Vec<u8>)> {
+    // Indices are 8 bits wide, so a larger palette could not be addressed
+    let max = max.min(MAX_PALETTE_LEN);
+    let mut palette = Vec::with_capacity(max);
+    let mut lookup = HashMap::<u32, u8, BuildHasherDefault<ColorHasher>>::with_capacity_and_hasher(
+        max,
+        BuildHasherDefault::default(),
+    );
+    // Neighboring pixels are often the same, which avoids having to look them up
+    let mut last = None;
+
+    let mut indices = Vec::with_capacity(colors.len());
+    for color in colors {
+        let index = match last {
+            Some((last_color, index)) if last_color == color => index,
+            _ => {
+                if let Some(&index) = lookup.get(&color) {
+                    index
+                } else {
+                    if palette.len() >= max {
+                        return None;
+                    }
+                    let index = palette.len() as u8;
+                    palette.push(color);
+                    lookup.insert(color, index);
+                    index
+                }
+            }
+        };
+        last = Some((color, index));
+        indices.push(index);
+    }
+
+    Some((palette, indices))
+}
+
 /// Quantize an image with under 256 colors, panics otherwise. Returns `(palette, image_data)`.
 ///
 /// # Errors
@@ -147,52 +188,33 @@ pub fn quantize_simple<P: TrueColor>(
     pixels: impl AsRef<[P]>,
     config: &Quantizer,
 ) -> crate::Result<(Vec<P>, Vec<u8>)> {
-    let pixels = pixels.as_ref();
-    // Indices are 8 bits wide, so a larger palette could not be addressed
     let palette_size = config.palette_size.min(MAX_PALETTE_LEN);
-    let mut palette = Vec::with_capacity(palette_size);
-    let mut lookup = HashMap::<u32, u8, BuildHasherDefault<ColorHasher>>::with_capacity_and_hasher(
-        palette_size,
-        BuildHasherDefault::default(),
-    );
-    // Neighboring pixels are often the same, which avoids having to look them up
-    let mut last = None;
+    let colors = pixels
+        .as_ref()
+        .iter()
+        .map(|pixel| u32::from_be_bytes(pixel.as_rgba_tuple().into()));
 
-    let mut quantized = Vec::with_capacity(pixels.len());
-    for pixel in pixels {
-        let (r, g, b, mut a) = pixel.as_rgba_tuple();
-        let key = u32::from_be_bytes([r, g, b, a]);
+    let (palette, indices) =
+        index_colors(colors, palette_size).ok_or(crate::Error::QuantizationOverflow {
+            unique_colors: palette_size + 1,
+            palette_size,
+        })?;
 
-        let index = match last {
-            Some((last_key, index)) if last_key == key => index,
-            _ => {
-                if let Some(&index) = lookup.get(&key) {
-                    index
-                } else {
-                    if palette.len() >= palette_size {
-                        return Err(crate::Error::QuantizationOverflow {
-                            unique_colors: palette.len() + 1,
-                            palette_size,
-                        });
-                    }
-                    if config.gif_optimization {
-                        // GIFs only accept one transparent color, for which this color is fully
-                        // transparent, otherwise the color is fully opaque. Only account for fully
-                        // transparent pixels. So this information is not lost during encoding.
-                        a = if a == 0 { 0 } else { 255 };
-                    }
-                    let index = palette.len() as u8;
-                    palette.push(P::from_rgba_tuple((r, g, b, a)));
-                    lookup.insert(key, index);
-                    index
-                }
+    let palette = palette
+        .into_iter()
+        .map(|color| {
+            let [r, g, b, mut a] = color.to_be_bytes();
+            if config.gif_optimization {
+                // GIFs only accept one transparent color, for which this color is fully
+                // transparent, otherwise the color is fully opaque. Only account for fully
+                // transparent pixels. So this information is not lost during encoding.
+                a = if a == 0 { 0 } else { 255 };
             }
-        };
-        last = Some((key, index));
-        quantized.push(index);
-    }
+            P::from_rgba_tuple((r, g, b, a))
+        })
+        .collect();
 
-    Ok((palette, quantized))
+    Ok((palette, indices))
 }
 
 /// Quantizes an image using the NeuQuant algorithm.
