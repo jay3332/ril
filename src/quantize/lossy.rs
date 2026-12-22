@@ -190,22 +190,24 @@ impl Palette {
         }
         Self { channels }
     }
+}
 
-    #[inline(always)]
-    fn find(&self, color: [i32; 4]) -> usize {
-        let [r, g, b, a] = &self.channels;
-        let mut distances = [0; Self::LEN];
-        for i in 0..Self::LEN {
-            let (r, g) = (r[i] - color[0], g[i] - color[1]);
-            let (b, a) = (b[i] - color[2], a[i] - color[3]);
-            // Storing the index in the lowest bits allows for finding it without any branches
-            distances[i] = ((r * r + g * g + b * b + a * a) as u32) << 8 | i as u32;
-        }
-        let min = distances
-            .iter()
-            .fold(u32::MAX, |min, &value| min.min(value));
-        (min & 255) as usize
+multiversion! {
+/// Returns the index of the closest color.
+fn find(palette: &Palette, color: [i32; 4]) -> usize {
+    let [r, g, b, a] = &palette.channels;
+    let mut distances = [0; Palette::LEN];
+    for i in 0..Palette::LEN {
+        let (r, g) = (r[i] - color[0], g[i] - color[1]);
+        let (b, a) = (b[i] - color[2], a[i] - color[3]);
+        // Storing the index in the lowest bits allows for finding it without any branches
+        distances[i] = ((r * r + g * g + b * b + a * a) as u32) << 8 | i as u32;
     }
+    let min = distances
+        .iter()
+        .fold(u32::MAX, |min, &value| min.min(value));
+    (min & 255) as usize
+}
 }
 
 /// Moves colors to the average of everything that is closest to them.
@@ -213,7 +215,7 @@ fn improve(cells: &[Cell], colors: &mut [Color]) {
     let palette = Palette::new(colors);
     let mut sums = vec![([0.0; 4], 0.0); Palette::LEN];
     for cell in cells {
-        let index = palette.find(cell.color.map(|value| (value + 0.5) as i32));
+        let index = find(&palette, cell.color.map(|value| (value + 0.5) as i32));
         let (sum, weight) = &mut sums[index];
         for (sum, value) in sum.iter_mut().zip(cell.color) {
             *sum += value * cell.weight;
@@ -313,7 +315,7 @@ pub fn quantize(
             }
             let index = &mut lookup[key(color) & ((1 << KEY_BITS) - 1)];
             if *index == NONE {
-                *index = palette.find(color.map(i32::from)) as u16;
+                *index = find(&palette, color.map(i32::from)) as u16;
             }
             *index as u8
         })

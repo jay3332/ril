@@ -519,6 +519,9 @@
     clippy::multiple_crate_versions // these come from dependencies, so they are not up to us
 )]
 
+#[macro_use]
+mod multiversion; // macros can only be used after they are defined
+
 #[cfg(any(feature = "png", feature = "jpeg", feature = "gif", feature = "webp"))]
 mod codec;
 pub mod colors;
