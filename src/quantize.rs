@@ -1,14 +1,43 @@
 //! Quantizes unpaletted pixel data to paletted data by quantizing the colors into a palette.
 
 #[cfg_attr(not(feature = "quantize"), allow(unused_imports))]
-use crate::{palette::MAX_PALETTE_LEN, Pixel, TrueColor};
+use crate::{palette::MAX_PALETTE_LEN, TrueColor};
 use std::{
     collections::HashMap,
     hash::{BuildHasherDefault, Hasher},
 };
 
-#[cfg(feature = "quantize")]
-use color_quant::NeuQuant;
+#[cfg(any(feature = "quantize", feature = "gif"))]
+// Everything in here is an approximation anyway
+#[allow(
+    clippy::cast_possible_truncation,
+    clippy::cast_possible_wrap,
+    clippy::cast_precision_loss,
+    clippy::cast_sign_loss,
+    clippy::many_single_char_names
+)]
+mod lossy;
+
+/// Finds the best colors for the given pixels, and returns them along with the index of each pixel.
+///
+/// The speed is between 1 and 30, where lower values result in a higher quality.
+#[cfg(any(feature = "quantize", feature = "gif"))]
+pub(crate) fn quantize_with_speed(
+    len: usize,
+    get: impl Fn(usize) -> [u8; 4],
+    max: usize,
+    speed: u8,
+) -> (Vec<[u8; 4]>, Vec<u8>) {
+    let iterations = match speed {
+        0..=1 => 12,
+        2..=4 => 6,
+        5..=8 => 3,
+        9..=15 => 2,
+        16..=22 => 1,
+        _ => 0,
+    };
+    lossy::quantize(len, get, max, iterations)
+}
 
 /// Configuration options regarding behavior of quantization.
 #[derive(Clone, Debug)]
@@ -217,10 +246,9 @@ pub fn quantize_simple<P: TrueColor>(
     Ok((palette, indices))
 }
 
-/// Quantizes an image using the NeuQuant algorithm.
+/// Quantizes an image by finding the colors that represent it best. Returns `(palette, image_data)`.
 ///
-/// Returns `(palette, color_count, image_data)`. A slice of the pallete can be retrieved by using
-/// `&palette[..color_count]`.
+/// Fully transparent pixels all become the same color.
 ///
 /// # Errors
 /// * An error occurred while quantizing the image
@@ -239,26 +267,20 @@ pub fn quantize_lossy<P: TrueColor>(
         }
     }
 
-    let pixels = pixels
-        .iter()
-        .flat_map(|p| p.into_rgba().as_bytes())
-        .collect::<Vec<_>>();
-
-    #[allow(clippy::cast_lossless)]
-    let quantizer = NeuQuant::new(31 - config.quality as i32, palette_size, &pixels);
-    let palette = quantizer
-        .color_map_rgba()
-        .chunks_exact(4)
-        .map(|chunk| P::from_rgba_tuple((chunk[0], chunk[1], chunk[2], chunk[3])))
+    let get = |i: usize| {
+        let mut color: [u8; 4] = pixels[i].as_rgba_tuple().into();
+        if config.gif_optimization && color[3] > 0 {
+            color[3] = 255;
+        }
+        color
+    };
+    let speed = 31 - config.quality.clamp(1, 30);
+    let (palette, indices) = quantize_with_speed(pixels.len(), get, palette_size, speed);
+    let palette = palette
+        .into_iter()
+        .map(|color| P::from_rgba_tuple(color.into()))
         .collect();
-
-    Ok((
-        palette,
-        (0..pixels.len())
-            .step_by(4)
-            .map(|i| quantizer.index_of(&pixels[i..i + 4]) as u8)
-            .collect(),
-    ))
+    Ok((palette, indices))
 }
 
 #[cfg(test)]
