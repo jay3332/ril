@@ -1,12 +1,10 @@
 use crate::{
     encode, encodings::ColorType, pixel::assume_pixel_from_palette, Decoder, DisposalMethod,
-    Dynamic, Encoder, Error, Frame, FrameIterator, Image, ImageFormat, LoopCount, OverlayMode,
-    Pixel, Rgba,
+    Dynamic, Encoder, Error, Frame, FrameIterator, Image, ImageFormat, LoopCount, Pixel, Rgba,
 };
 use std::{
     io::{Read, Write},
     marker::PhantomData,
-    num::NonZeroU32,
     time::Duration,
 };
 
@@ -268,17 +266,12 @@ fn read_frame<P: Pixel, R: Read>(
     #[allow(clippy::cast_lossless)]
     let height = frame.height as u32;
 
-    Some(Ok((
-        frame,
-        Image {
-            width: NonZeroU32::new(width).unwrap(),
-            height: NonZeroU32::new(height).unwrap(),
-            data,
-            format: ImageFormat::Gif,
-            overlay: OverlayMode::default(),
-            palette: P::COLOR_TYPE.is_paletted().then(|| palette.into()),
-        },
-    )))
+    let palette = P::COLOR_TYPE.is_paletted().then(|| palette.into());
+
+    Some(
+        Image::from_decoded(width, height, data, ImageFormat::Gif, palette)
+            .map(|image| (frame, image)),
+    )
 }
 
 impl<P: Pixel, R: Read> Decoder<P, R> for GifDecoder<P, R> {
