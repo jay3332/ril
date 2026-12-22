@@ -1,5 +1,6 @@
 mod test_png;
 
+use ril::encodings::webp::{WebPEncoderOptions, WebPStaticEncoder};
 use ril::prelude::*;
 use std::time::Duration;
 use test_png::COLORS;
@@ -116,5 +117,71 @@ fn test_webp_encoder_is_usable_after_a_failed_frame() -> ril::Result<()> {
 
     let frames = ImageSequence::<Rgb>::from_bytes(ImageFormat::WebP, &bytes)?;
     assert_eq!(frames.count(), 1);
+    Ok(())
+}
+
+fn encode_with(image: &Image<Rgba>, options: WebPEncoderOptions) -> ril::Result<Vec<u8>> {
+    let mut bytes = Vec::new();
+    let metadata = EncoderMetadata::from(image).with_config(options);
+    let mut encoder = WebPStaticEncoder::new(&mut bytes, metadata)?;
+    encoder.add_frame(image)?;
+    encoder.finish()?;
+    Ok(bytes)
+}
+
+/// Has every kind of transparency, and different colors where nothing can be seen.
+fn translucent_image() -> Image<Rgba> {
+    Image::from_fn(97, 61, |x, y| {
+        let alpha = (x * 4).saturating_sub(40).min(255) as u8;
+        Rgba::new((x * 2) as u8, (y * 3) as u8, 90, alpha)
+    })
+}
+
+#[test]
+fn test_lossless_webp_round_trip() -> ril::Result<()> {
+    let image = translucent_image();
+    for quality in [0.0, 20.0, 75.0, 100.0] {
+        let options = WebPEncoderOptions::new()
+            .with_lossless(true)
+            .with_quality(quality);
+        let bytes = encode_with(&image, options)?;
+        let decoded = Image::<Rgba>::from_bytes(ImageFormat::WebP, &bytes)?;
+        assert_eq!(decoded.dimensions(), image.dimensions());
+        assert!(decoded.data() == image.data(), "{quality}");
+    }
+    Ok(())
+}
+
+#[test]
+fn test_lossy_webp_with_transparency() -> ril::Result<()> {
+    let image = translucent_image();
+    let bytes = encode_with(&image, WebPEncoderOptions::new().with_quality(90.0))?;
+    let decoded = Image::<Rgba>::from_bytes(ImageFormat::WebP, &bytes)?;
+    assert_eq!(decoded.dimensions(), image.dimensions());
+    for (actual, expected) in decoded.data().iter().zip(image.data()) {
+        assert_eq!(actual.a, expected.a);
+        if expected.a > 128 {
+            assert!(
+                actual.r.abs_diff(expected.r) < 16,
+                "{actual:?} {expected:?}"
+            );
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn test_webp_rejects_invalid_options() {
+    let image = Image::new(4, 4, Rgba::white());
+    for quality in [-1.0, 100.5, f32::NAN] {
+        let options = WebPEncoderOptions::new().with_quality(quality);
+        assert!(encode_with(&image, options).is_err());
+    }
+}
+
+#[test]
+fn test_webp_animation_decodes_as_its_first_frame() -> ril::Result<()> {
+    let image = Image::<Rgb>::open("tests/animated_sample.webp")?;
+    assert_eq!(image.dimensions(), (256, 256));
     Ok(())
 }

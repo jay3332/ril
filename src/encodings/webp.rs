@@ -1,16 +1,14 @@
 use crate::{
-    codec::webp::{self, Container, FrameInfo, ImageParts},
+    codec::webp::{self, Container, EncodedImage, FrameInfo, ImageParts},
     encode,
     encodings::color_bytes,
     pixel::pixels_from_vec,
     ColorType, Decoder, DisposalMethod, Encoder, Error, Frame, FrameIterator, Image, ImageFormat,
     ImageView, LoopCount, Pixel,
 };
-use libwebp_sys as libwebp;
 use std::{
     io::{Read, Write},
     marker::PhantomData,
-    ptr::{addr_of, addr_of_mut},
     time::Duration,
 };
 
@@ -57,103 +55,49 @@ impl WebPEncoderOptions {
     }
 }
 
-/// Owns a [`libwebp::WebPPicture`], freeing its buffers when dropped.
-struct Picture(libwebp::WebPPicture);
-
-impl Drop for Picture {
-    fn drop(&mut self) {
-        // SAFETY: the picture is either zeroed or was allocated by libwebp
-        unsafe { libwebp::WebPPictureFree(addr_of_mut!(self.0)) }
-    }
+fn encoding_error(message: &str) -> Error {
+    Error::EncodingError(message.to_string())
 }
 
-/// Owns encoded data that was written to memory by libwebp.
-struct EncodedData(libwebp::WebPMemoryWriter);
-
-impl EncodedData {
-    fn as_slice(&self) -> &[u8] {
-        if self.0.mem.is_null() {
-            return &[];
-        }
-        // SAFETY: libwebp guarantees that `mem` holds `size` initialized bytes
-        unsafe { std::slice::from_raw_parts(self.0.mem, self.0.size) }
-    }
-}
-
-impl Drop for EncodedData {
-    fn drop(&mut self) {
-        // SAFETY: the writer was initialized by libwebp
-        unsafe { libwebp::WebPMemoryWriterClear(addr_of_mut!(self.0)) }
-    }
-}
-
-#[allow(clippy::cast_lossless, clippy::cast_possible_wrap)]
 fn encode_image<P: Pixel>(
-    options: &WebPEncoderOptions,
+    options: WebPEncoderOptions,
     image: ImageView<'_, P>,
-) -> crate::Result<EncodedData> {
-    let encoding_error = |message: &str| Err(Error::EncodingError(message.to_string()));
-
-    unsafe {
-        let mut picture = Picture(std::mem::zeroed());
-        let picture = addr_of_mut!(picture.0);
-        (*picture).width = image.width() as _;
-        (*picture).height = image.height() as _;
-        (*picture).use_argb = 1;
-
-        if libwebp::WebPPictureAlloc(picture) == 0 {
-            return encoding_error("WebP memory error");
-        }
-
-        let mut writer = EncodedData(std::mem::zeroed());
-        libwebp::WebPMemoryWriterInit(addr_of_mut!(writer.0));
-
-        (*picture).writer = Some(write_to_memory);
-        (*picture).custom_ptr = addr_of_mut!(writer.0).cast();
-
-        // SAFETY: images and views always have exactly `width * height` pixels, so the buffers passed below
-        // are as large as libwebp expects them to be.
-        let imported = match image.pixel(0, 0).color_type() {
-            ColorType::Rgba | ColorType::PaletteRgba | ColorType::LumaA => {
-                let bytes = color_bytes(
-                    image,
-                    |p| p.as_rgba().as_bytes(),
-                    |c| c.as_rgba().as_bytes(),
-                )?;
-                libwebp::WebPPictureImportRGBA(picture, bytes.as_ptr(), (image.width() * 4) as _)
-            }
-            _ => {
-                let bytes =
-                    color_bytes(image, |p| p.as_rgb().as_bytes(), |c| c.as_rgb().as_bytes())?;
-                libwebp::WebPPictureImportRGB(picture, bytes.as_ptr(), (image.width() * 3) as _)
-            }
-        };
-        if imported == 0 {
-            return encoding_error("WebP encoding error");
-        }
-
-        let mut config = std::mem::zeroed::<libwebp::WebPConfig>();
-        if libwebp::WebPConfigInit(addr_of_mut!(config)) == 0 {
-            return encoding_error("WebP version error");
-        }
-
-        config.lossless = options.lossless as _;
-        config.quality = options.quality;
-
-        if libwebp::WebPEncode(addr_of!(config), picture) == 0 {
-            return encoding_error("WebP encoding error");
-        }
-
-        Ok(writer)
+) -> crate::Result<EncodedImage> {
+    let (width, height) = image.dimensions();
+    if width.max(height) > webp::MAX_SIZE {
+        return Err(encoding_error(
+            "WebP images can be no larger than 16383x16383",
+        ));
     }
+    if !(0.0..=100.0).contains(&options.quality) {
+        return Err(encoding_error("the quality has to be between 0 and 100"));
+    }
+
+    let encode = |bytes: &[u8], channels| {
+        let WebPEncoderOptions { quality, lossless } = options;
+        webp::encode_image(bytes, channels, width, height, quality, lossless)
+    };
+    Ok(match image.pixel(0, 0).color_type() {
+        ColorType::Rgba | ColorType::PaletteRgba | ColorType::LumaA => {
+            let to_bytes = |p: &P| p.as_rgba().as_bytes();
+            encode(
+                &color_bytes(image, to_bytes, |c| c.as_rgba().as_bytes())?,
+                4,
+            )
+        }
+        _ => {
+            let to_bytes = |p: &P| p.as_rgb().as_bytes();
+            encode(&color_bytes(image, to_bytes, |c| c.as_rgb().as_bytes())?, 3)
+        }
+    })
 }
 
-extern "C" fn write_to_memory(
-    data: *const u8,
-    size: usize,
-    picture: *const libwebp::WebPPicture,
-) -> std::ffi::c_int {
-    unsafe { libwebp::WebPMemoryWrite(data, size, picture) }
+fn write_file(mut writer: impl Write, data: &[u8]) -> crate::Result<()> {
+    if u32::try_from(data.len()).is_err() {
+        return Err(encoding_error("WebP files can be no larger than 4 GiB"));
+    }
+    writer.write_all(data)?;
+    Ok(())
 }
 
 /// An interface for encoding static WebP images.
@@ -181,9 +125,8 @@ impl<P: Pixel, W: Write> Encoder<P, W> for WebPStaticEncoder<P, W> {
     }
 
     fn add_frame(&mut self, frame: &impl encode::FrameLike<P>) -> crate::Result<()> {
-        let data = encode_image(&self.options, frame.image())?;
-        self.writer.write_all(data.as_slice())?;
-        Ok(())
+        let image = encode_image(self.options, frame.image())?;
+        write_file(&mut self.writer, &webp::write_image(&image))
     }
 
     // no-op
@@ -194,39 +137,19 @@ impl<P: Pixel, W: Write> Encoder<P, W> for WebPStaticEncoder<P, W> {
 
 /// An interface for encoding WebP animations.
 ///
+/// Nothing is written until [`finish`][Encoder::finish] is called, as the size of the file comes first.
+///
 /// # See Also
 /// * [`WebPStaticEncoder`] for encoding static WebP images instead of animations.
 pub struct WebPMuxEncoder<P: Pixel, W: Write> {
     options: WebPEncoderOptions,
     writer: W,
-    mux: *mut libwebp::WebPMux,
+    size: (u32, u32),
+    loop_count: u16,
+    frames: Vec<(FrameInfo, EncodedImage)>,
     _marker: PhantomData<P>,
 }
 
-impl<P: Pixel, W: Write> Drop for WebPMuxEncoder<P, W> {
-    fn drop(&mut self) {
-        // SAFETY: the mux is owned by this encoder and is not freed anywhere else
-        unsafe { libwebp::WebPMuxDelete(self.mux) }
-    }
-}
-
-fn check_mux(error: libwebp::WebPMuxError) -> crate::Result<()> {
-    Err(match error {
-        libwebp::WEBP_MUX_OK => return Ok(()),
-        libwebp::WEBP_MUX_NOT_FOUND => Error::EmptyImageError,
-        libwebp::WEBP_MUX_INVALID_ARGUMENT => {
-            Error::EncodingError("WebP mux invalid argument".to_string())
-        }
-        libwebp::WEBP_MUX_BAD_DATA => Error::EncodingError("WebP mux bad data".to_string()),
-        libwebp::WEBP_MUX_MEMORY_ERROR => Error::EncodingError("WebP mux memory error".to_string()),
-        libwebp::WEBP_MUX_NOT_ENOUGH_DATA => {
-            Error::EncodingError("WebP mux not enough data".to_string())
-        }
-        _ => Error::EncodingError(format!("WebP mux error {error}")),
-    })
-}
-
-#[allow(clippy::cast_lossless, clippy::cast_possible_wrap)]
 impl<P: Pixel, W: Write> Encoder<P, W> for WebPMuxEncoder<P, W> {
     type Config = WebPEncoderOptions;
 
@@ -234,66 +157,46 @@ impl<P: Pixel, W: Write> Encoder<P, W> for WebPMuxEncoder<P, W> {
         dest: W,
         metadata: impl encode::HasEncoderMetadata<Self::Config, P>,
     ) -> crate::Result<Self> {
-        let mux = unsafe { libwebp::WebPMuxNew() };
-        if mux.is_null() {
-            return Err(Error::EncodingError("WebP memory error".to_string()));
-        }
-        // Constructed early so that the mux is freed if anything below fails
         let loop_count = metadata.sequence().map_or(0, |(_, l)| l.count_or_zero());
-        let (width, height) = (metadata.width(), metadata.height());
-        let encoder = Self {
+        let size = (metadata.width(), metadata.height());
+        Ok(Self {
             options: metadata.config(),
             writer: dest,
-            mux,
+            size,
+            loop_count: loop_count.try_into().unwrap_or(u16::MAX),
+            frames: Vec::new(),
             _marker: PhantomData,
-        };
-
-        let params = libwebp::WebPMuxAnimParams {
-            bgcolor: 0,
-            loop_count: loop_count as _,
-        };
-        unsafe {
-            check_mux(libwebp::WebPMuxSetCanvasSize(mux, width as _, height as _))?;
-            check_mux(libwebp::WebPMuxSetAnimationParams(mux, addr_of!(params)))?;
-        }
-        Ok(encoder)
+        })
     }
 
     fn add_frame(&mut self, frame: &impl encode::FrameLike<P>) -> crate::Result<()> {
-        let data = encode_image(&self.options, frame.image())?;
+        // Only even offsets can be stored
         let (x, y) = frame.offset();
+        let (x, y) = (x & !1, y & !1);
+        let (width, height) = frame.image().dimensions();
+        let is_inside = |start: u32, len, size| start.checked_add(len).is_some_and(|e| e <= size);
+        if !is_inside(x, width, self.size.0) || !is_inside(y, height, self.size.1) {
+            return Err(encoding_error("the frame is outside of the animation"));
+        }
 
-        let frame_info = libwebp::WebPMuxFrameInfo {
-            bitstream: libwebp::WebPData {
-                bytes: data.0.mem,
-                size: data.0.size,
-            },
-            x_offset: x as _,
-            y_offset: y as _,
-            duration: frame.delay().as_ref().map_or(0, Duration::as_millis) as _,
-            id: libwebp::WEBP_CHUNK_ANMF,
-            dispose_method: match frame.disposal() {
-                Some(DisposalMethod::None) => libwebp::WEBP_MUX_DISPOSE_NONE,
-                _ => libwebp::WEBP_MUX_DISPOSE_BACKGROUND,
-            },
-            ..unsafe { std::mem::zeroed() } // TODO: blend method could be configurable
+        let image = encode_image(self.options, frame.image())?;
+        let duration = frame.delay().as_ref().map_or(0, Duration::as_millis);
+        let info = FrameInfo {
+            x,
+            y,
+            duration: duration.try_into().unwrap_or(u32::MAX),
+            is_disposed: !matches!(frame.disposal(), Some(DisposalMethod::None)),
         };
-
-        // SAFETY: the mux makes its own copy of the frame, so `data` does not have to outlive this
-        check_mux(unsafe { libwebp::WebPMuxPushFrame(self.mux, addr_of!(frame_info), 1) })
+        self.frames.push((info, image));
+        Ok(())
     }
 
-    fn finish(mut self) -> crate::Result<()> {
-        let mut image = unsafe { std::mem::zeroed::<libwebp::WebPData>() };
-        check_mux(unsafe { libwebp::WebPMuxAssemble(self.mux, addr_of_mut!(image)) })?;
-
-        // SAFETY: assembling succeeded, so `image` holds `size` initialized bytes
-        let result = self
-            .writer
-            .write_all(unsafe { std::slice::from_raw_parts(image.bytes, image.size) });
-        unsafe { libwebp::WebPDataClear(addr_of_mut!(image)) };
-        result?;
-        Ok(())
+    fn finish(self) -> crate::Result<()> {
+        if self.frames.is_empty() {
+            return Err(Error::EmptyImageError);
+        }
+        let data = webp::write_animation(self.size, self.loop_count, self.frames.iter());
+        write_file(self.writer, &data)
     }
 }
 
@@ -341,8 +244,8 @@ impl<P: Pixel, R: Read> Decoder<P, R> for WebPDecoder<P, R> {
         let mut data = Vec::new();
         stream.read_to_end(&mut data)?;
         let container = Container::new(&data).map_err(decoding_error)?;
-        let frame = container.frames.first().ok_or(Error::EmptyImageError)?;
-        decode_image(&data, &frame.parts)
+        let (_, parts) = container.frames.first().ok_or(Error::EmptyImageError)?;
+        decode_image(&data, parts)
     }
 
     fn decode_sequence(&mut self, mut stream: R) -> crate::Result<Self::Sequence> {
@@ -365,7 +268,7 @@ pub struct WebPSequenceDecoder<P: Pixel> {
     _marker: PhantomData<P>,
     data: Vec<u8>,
     loop_count: u16,
-    frames: Vec<FrameInfo>,
+    frames: Vec<(FrameInfo, ImageParts)>,
     next_frame: usize,
 }
 
@@ -386,9 +289,9 @@ impl<P: Pixel> Iterator for WebPSequenceDecoder<P> {
     type Item = crate::Result<Frame<P>>;
 
     fn next(&mut self) -> Option<Self::Item> {
-        let info = self.frames.get(self.next_frame)?;
+        let (info, parts) = self.frames.get(self.next_frame)?;
         self.next_frame += 1;
-        Some(decode_image(&self.data, &info.parts).map(|image| {
+        Some(decode_image(&self.data, parts).map(|image| {
             Frame::from_image(image)
                 .with_offset(info.x, info.y)
                 .with_delay(Duration::from_millis(info.duration.into()))

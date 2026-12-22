@@ -3,11 +3,12 @@
 mod alpha;
 mod container;
 mod lossless;
+mod lossless_encode;
 mod lossy;
 mod transform;
 
 use super::{bits::BitReader, DecodeResult};
-pub use container::{Container, FrameInfo, ImageParts};
+pub use container::{write_animation, write_image, Container, FrameInfo, ImageParts};
 use lossless::{Info, Layout};
 
 /// The pixels of an image, with 4 channels if there is transparency and 3 otherwise.
@@ -66,4 +67,52 @@ pub fn decode_image(data: &[u8], parts: &ImageParts) -> DecodeResult<Pixels> {
     }
     let alpha = parts.alpha.clone().map(|range| &data[range]);
     decode_lossy(&data[parts.image.clone()], alpha)
+}
+
+/// The largest width and height an image can have.
+pub const MAX_SIZE: u32 = 16383;
+
+/// An image that was not made a part of a file yet.
+pub struct EncodedImage {
+    pub width: u32,
+    pub height: u32,
+    pub has_alpha: bool,
+    is_lossless: bool,
+    image: Vec<u8>,
+    alpha: Option<Vec<u8>>,
+}
+
+/// Encodes an image with 3 or 4 channels, which can be no larger than [`MAX_SIZE`].
+///
+/// The quality is between 0 and 100. It is how much effort to put into compressing lossless images.
+pub fn encode_image(
+    data: &[u8],
+    channels: usize,
+    width: u32,
+    height: u32,
+    quality: f32,
+    is_lossless: bool,
+) -> EncodedImage {
+    debug_assert_eq!(data.len(), width as usize * height as usize * channels);
+    let has_alpha = channels == 4 && data.chunks_exact(4).any(|pixel| pixel[3] != 255);
+    let (columns, rows) = (width as usize, height as usize);
+    let (image, alpha) = if is_lossless {
+        let image = lossless_encode::encode(data, channels, columns, rows, quality);
+        (image, None)
+    } else {
+        let alpha = has_alpha.then(|| {
+            let values = data.chunks_exact(4).map(|pixel| pixel[3]);
+            alpha::encode(values, columns, rows)
+        });
+        let image = lossy::encode(data, channels, columns, rows, quality);
+        (image, alpha)
+    };
+    EncodedImage {
+        width,
+        height,
+        has_alpha,
+        is_lossless,
+        image,
+        alpha,
+    }
 }

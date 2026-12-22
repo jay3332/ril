@@ -26,7 +26,7 @@ jobs:
       uses: Swatinem/rust-cache@v2
      
     - name: Build wasm32-unknown-unknown
-      run: cargo build --features=all-pure --target wasm32-unknown-unknown
+      run: cargo build --features=all --target wasm32-unknown-unknown
 
     - name: Build wasm32-wasip1
-      run: cargo build --features=all-pure --target wasm32-wasip1
+      run: cargo build --features=all --target wasm32-wasip1
