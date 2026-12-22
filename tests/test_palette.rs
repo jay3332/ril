@@ -301,7 +301,12 @@ fn test_encode_paletted_in_every_format() -> ril::Result<()> {
     let close =
         |a: Rgb, b: Rgb| a.r.abs_diff(b.r) < 24 && a.g.abs_diff(b.g) < 24 && a.b.abs_diff(b.b) < 24;
 
-    for format in [ImageFormat::Png, ImageFormat::Gif, ImageFormat::Jpeg] {
+    for format in [
+        ImageFormat::Png,
+        ImageFormat::Gif,
+        ImageFormat::Jpeg,
+        ImageFormat::WebP,
+    ] {
         let mut bytes = Vec::new();
         image.encode(format, &mut bytes)?;
         let decoded = Image::<Rgb>::from_bytes(format, bytes)?;
