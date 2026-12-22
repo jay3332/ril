@@ -108,19 +108,18 @@ Performed locally (10-cores) ([Source](https://github.com/jay3332/ril/blob/main/
 
 | Benchmark                                     | Time (average of runs in 10 seconds, lower is better) |
 |-----------------------------------------------|-------------------------------------------------------|
-| ril (combinator)                              | 902.54 ms                                             |
-| ril (for-loop)                                | 922.08 ms                                             |
-| ril (low-level hardcoded GIF en/decoder)      | 902.28 ms                                             |
-| image-rs (low-level hardcoded GIF en/decoder) | 940.42 ms                                             |
-| Python, wand (ImageMagick)                    | 1049.09 ms                                            |
+| ril (combinator)                              | 331.87 ms                                             |
+| ril (for-loop)                                | 330.76 ms                                             |
+| image-rs 0.25 (low-level GIF en/decoder)      | 771.59 ms                                             |
+| Python, wand (ImageMagick, measured in 2022)  | 1049.09 ms                                            |
 
 ### Rasterize and render text (Inter font, 20px, 1715 glyphs)
 Performed locally (10-cores) ([Source](https://github.com/jay3332/ril/blob/main/benches/text_comparison.rs))
 
 | Benchmark                                     | Time (average of runs in 10 seconds, lower is better) |
 |-----------------------------------------------|-------------------------------------------------------|
-| ril (combinator)                              | 1.5317 ms                                             |
-| image-rs + imageproc                          | 2.4332 ms                                             |
+| ril                                           | 1.3841 ms                                             |
+| image-rs 0.25 + imageproc 0.27                | 3.3251 ms                                             |
 
 ## Cargo Features
 RIL currently depends on a few dependencies for certain features - especially for various image encodings.
