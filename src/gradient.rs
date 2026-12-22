@@ -1,6 +1,8 @@
 //! Handles rendering and logic of gradients.
 
 #![allow(clippy::cast_lossless, clippy::cast_precision_loss)]
+// `[r, g, b, a]` states what the channels are, which converting the tuple directly would not.
+#![allow(clippy::tuple_array_conversions)]
 
 use crate::fill::{BoundingBox, Fill, IntoFill};
 use crate::{Pixel, Rgba};
