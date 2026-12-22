@@ -182,12 +182,14 @@ pub trait Pixel: Copy + Clone + Debug + Default + PartialEq + Eq + Hash + MaybeS
 
     /// Merges this pixel with the given overlay pixel, taking into account alpha.
     #[must_use]
+    #[inline]
     fn merge(self, other: Self) -> Self {
         other
     }
 
     /// Overlays this pixel with the given overlay pixel, abiding by the given overlay mode.
     #[must_use]
+    #[inline]
     fn overlay(self, other: Self, mode: OverlayMode) -> Self {
         match mode {
             OverlayMode::Replace => other,
@@ -205,6 +207,7 @@ pub trait Pixel: Copy + Clone + Debug + Default + PartialEq + Eq + Hash + MaybeS
     ///
     /// This is used in anti-aliasing.
     #[must_use]
+    #[inline]
     fn overlay_with_alpha(self, other: Self, mode: OverlayMode, alpha: u8) -> Self {
         match mode {
             OverlayMode::Replace => other,
@@ -268,6 +271,7 @@ pub struct NoOp;
 pub struct NoOpSubpixel;
 
 impl From<NoOpSubpixel> for usize {
+    #[inline]
     fn from(_: NoOpSubpixel) -> Self {
         0
     }
@@ -281,6 +285,7 @@ impl Pixel for NoOp {
     type Color = Self;
     type Data = [u8; 0];
 
+    #[inline]
     fn map_subpixels<F, A>(self, _f: F, _a: A) -> Self
     where
         F: Fn(Self::Subpixel) -> Self::Subpixel,
@@ -291,14 +296,17 @@ impl Pixel for NoOp {
 
     map_colors_per_pixel!();
 
+    #[inline]
     fn from_bytes(_bytes: &[u8]) -> Self {
         Self
     }
 
+    #[inline]
     fn as_bytes(&self) -> Self::Data {
         []
     }
 
+    #[inline]
     fn merge_with_alpha(self, _other: Self, _alpha: u8) -> Self {
         Self
     }
@@ -307,10 +315,12 @@ impl Pixel for NoOp {
         Self
     }
 
+    #[inline]
     fn as_rgb(&self) -> Rgb {
         panic!("NoOp is a private pixel type and should not be used")
     }
 
+    #[inline]
     fn as_rgba(&self) -> Rgba {
         panic!("NoOp is a private pixel type and should not be used")
     }
@@ -319,42 +329,51 @@ impl Pixel for NoOp {
 impl Not for NoOp {
     type Output = Self;
 
+    #[inline]
     fn not(self) -> Self::Output {
         Self
     }
 }
 
 impl Alpha for NoOp {
+    #[inline]
     fn alpha(&self) -> u8 {
         255
     }
 
+    #[inline]
     fn with_alpha(self, _alpha: u8) -> Self {
         Self
     }
 }
 
 impl TrueColor for NoOp {
+    #[inline]
     fn as_rgb_tuple(&self) -> (u8, u8, u8) {
         (0, 0, 0)
     }
 
+    #[inline]
     fn as_rgba_tuple(&self) -> (u8, u8, u8, u8) {
         (0, 0, 0, 0)
     }
 
+    #[inline]
     fn from_rgb_tuple(_: (u8, u8, u8)) -> Self {
         Self
     }
 
+    #[inline]
     fn from_rgba_tuple(_: (u8, u8, u8, u8)) -> Self {
         Self
     }
 
+    #[inline]
     fn into_rgb(self) -> Rgb {
         Rgb::default()
     }
 
+    #[inline]
     fn into_rgba(self) -> Rgba {
         Rgba::default()
     }
@@ -384,6 +403,7 @@ impl BitPixel {
 
     /// Returns the value of the pixel.
     #[must_use]
+    #[inline]
     pub const fn value(&self) -> bool {
         self.0
     }
@@ -421,6 +441,7 @@ impl Pixel for BitPixel {
     type Color = Self;
     type Data = [u8; 1];
 
+    #[inline]
     fn map_subpixels<F, A>(self, f: F, _: A) -> Self
     where
         F: Fn(Self::Subpixel) -> Self::Subpixel,
@@ -446,14 +467,17 @@ impl Pixel for BitPixel {
         }
     }
 
+    #[inline]
     fn from_bytes(bytes: &[u8]) -> Self {
         Self(bytes[0] > 127)
     }
 
+    #[inline]
     fn as_bytes(&self) -> Self::Data {
         [if self.0 { 255 } else { 0 }]
     }
 
+    #[inline]
     fn merge_with_alpha(self, other: Self, alpha: u8) -> Self {
         if alpha < 128 {
             self
@@ -477,6 +501,7 @@ impl Pixel for BitPixel {
 impl Not for BitPixel {
     type Output = Self;
 
+    #[inline]
     fn not(self) -> Self::Output {
         Self(!self.0)
     }
@@ -485,6 +510,7 @@ impl Not for BitPixel {
 impl IntoVector<1> for BitPixel {
     type Element = u8;
 
+    #[inline]
     fn into_vector(self) -> Vector<1, Self::Element> {
         let [p] = self.as_bytes();
         Vector::new([p])
@@ -494,6 +520,7 @@ impl IntoVector<1> for BitPixel {
 impl FromVector<1> for BitPixel {
     type Element = u8;
 
+    #[inline]
     fn from_vector(vector: Vector<1, Self::Element>) -> Self {
         Self(vector[0] > 127)
     }
@@ -639,6 +666,7 @@ impl Pixel for Luma {
     type Color = Self;
     type Data = [u8; 1];
 
+    #[inline]
     fn map_subpixels<F, A>(self, f: F, _: A) -> Self
     where
         F: Fn(Self::Subpixel) -> Self::Subpixel,
@@ -668,15 +696,18 @@ impl Pixel for Luma {
         }
     }
 
+    #[inline]
     fn from_bytes(bytes: &[u8]) -> Self {
         Self(bytes[0])
     }
 
+    #[inline]
     fn as_bytes(&self) -> Self::Data {
         [self.0]
     }
 
     #[allow(clippy::cast_lossless)]
+    #[inline]
     fn merge_with_alpha(self, other: Self, alpha: u8) -> Self {
         let alpha = alpha as u32;
         let sum = self.0 as u32 * (255 - alpha) + other.0 as u32 * alpha;
@@ -700,6 +731,7 @@ impl Pixel for Luma {
 impl Not for Luma {
     type Output = Self;
 
+    #[inline]
     fn not(self) -> Self::Output {
         Self(!self.0)
     }
@@ -708,6 +740,7 @@ impl Not for Luma {
 impl IntoVector<1> for Luma {
     type Element = u8;
 
+    #[inline]
     fn into_vector(self) -> Vector<1, Self::Element> {
         Vector::new([self.0])
     }
@@ -716,6 +749,7 @@ impl IntoVector<1> for Luma {
 impl FromVector<1> for Luma {
     type Element = u8;
 
+    #[inline]
     fn from_vector(vector: Vector<1, Self::Element>) -> Self {
         Self(vector[0])
     }
@@ -730,6 +764,7 @@ impl Luma {
 
     /// Returns the luminance value of the pixel.
     #[must_use]
+    #[inline]
     pub const fn value(&self) -> u8 {
         self.0
     }
@@ -754,6 +789,7 @@ impl Pixel for Rgb {
     type Color = Self;
     type Data = [u8; 3];
 
+    #[inline]
     fn map_subpixels<F, A>(self, f: F, _: A) -> Self
     where
         F: Fn(Self::Subpixel) -> Self::Subpixel,
@@ -798,6 +834,7 @@ impl Pixel for Rgb {
         }
     }
 
+    #[inline]
     fn from_bytes(bytes: &[u8]) -> Self {
         Self {
             r: bytes[0],
@@ -806,10 +843,12 @@ impl Pixel for Rgb {
         }
     }
 
+    #[inline]
     fn as_bytes(&self) -> Self::Data {
         [self.r, self.g, self.b]
     }
 
+    #[inline]
     fn merge_with_alpha(self, other: Self, alpha: u8) -> Self {
         Rgba::from_rgb(self)
             .merge_with_alpha(Rgba::from_rgb(other), alpha)
@@ -831,6 +870,7 @@ impl Pixel for Rgb {
 impl Not for Rgb {
     type Output = Self;
 
+    #[inline]
     fn not(self) -> Self::Output {
         Self {
             r: !self.r,
@@ -843,6 +883,7 @@ impl Not for Rgb {
 impl IntoVector<3> for Rgb {
     type Element = u8;
 
+    #[inline]
     fn into_vector(self) -> Vector<3, Self::Element> {
         Vector::new([self.r, self.g, self.b])
     }
@@ -851,6 +892,7 @@ impl IntoVector<3> for Rgb {
 impl FromVector<3> for Rgb {
     type Element = u8;
 
+    #[inline]
     fn from_vector(vector: Vector<3, Self::Element>) -> Self {
         Self {
             r: vector[0],
@@ -978,6 +1020,7 @@ impl Pixel for Rgba {
     type Color = Self;
     type Data = [u8; 4];
 
+    #[inline]
     fn map_subpixels<F, A>(self, f: F, a: A) -> Self
     where
         F: Fn(Self::Subpixel) -> Self::Subpixel,
@@ -1043,6 +1086,7 @@ impl Pixel for Rgba {
         }
     }
 
+    #[inline]
     fn from_bytes(bytes: &[u8]) -> Self {
         Self {
             r: bytes[0],
@@ -1052,12 +1096,14 @@ impl Pixel for Rgba {
         }
     }
 
+    #[inline]
     fn as_bytes(&self) -> Self::Data {
         [self.r, self.g, self.b, self.a]
     }
 
     // TODO: SIMD could speed this up significantly
     #[allow(clippy::cast_lossless)]
+    #[inline]
     fn merge(self, other: Self) -> Self {
         // Optimize for common cases
         if other.a == 255 {
@@ -1097,10 +1143,12 @@ impl Pixel for Rgba {
     }
 
     #[allow(clippy::cast_lossless)]
+    #[inline]
     fn merge_with_alpha(self, other: Self, alpha: u8) -> Self {
         self.merge(other.with_alpha((other.a as f32 * (alpha as f32 / 255.)) as u8))
     }
 
+    #[inline]
     fn overlay_with_alpha(self, other: Self, mode: OverlayMode, alpha: u8) -> Self {
         match mode {
             OverlayMode::Replace => other.with_alpha(alpha),
@@ -1121,10 +1169,12 @@ impl Pixel for Rgba {
 }
 
 impl Alpha for Rgba {
+    #[inline]
     fn alpha(&self) -> u8 {
         self.a
     }
 
+    #[inline]
     fn with_alpha(mut self, alpha: u8) -> Self {
         self.a = alpha;
         self
@@ -1140,6 +1190,7 @@ impl Rgba {
 
     /// Creates an opaque pixel from an RGB pixel.
     #[must_use]
+    #[inline]
     pub const fn from_rgb(Rgb { r, g, b }: Rgb) -> Self {
         Self::new(r, g, b, 255)
     }
@@ -1244,6 +1295,7 @@ impl Not for Rgba {
     type Output = Self;
 
     /// Inverts the color of this pixel. The alpha value is left unchanged.
+    #[inline]
     fn not(self) -> Self::Output {
         Self {
             r: !self.r,
@@ -1257,6 +1309,7 @@ impl Not for Rgba {
 impl IntoVector<4> for Rgba {
     type Element = u8;
 
+    #[inline]
     fn into_vector(self) -> Vector<4, Self::Element> {
         Vector::new([self.r, self.g, self.b, self.a])
     }
@@ -1265,6 +1318,7 @@ impl IntoVector<4> for Rgba {
 impl FromVector<4> for Rgba {
     type Element = u8;
 
+    #[inline]
     fn from_vector(vector: Vector<4, Self::Element>) -> Self {
         Self {
             r: vector[0],
@@ -1391,6 +1445,7 @@ impl num_traits::SaturatingMul for DynamicSubpixel {
 }
 
 impl From<DynamicSubpixel> for usize {
+    #[inline]
     fn from(v: DynamicSubpixel) -> Self {
         match v {
             DynamicSubpixel::U8(v) => v.into(),
@@ -1434,6 +1489,7 @@ impl Pixel for Dynamic {
     }
 
     // noinspection ALL
+    #[inline]
     fn map_subpixels<F, A>(self, f: F, a: A) -> Self
     where
         F: Fn(Self::Subpixel) -> Self::Subpixel,
@@ -1505,6 +1561,7 @@ impl Pixel for Dynamic {
         })
     }
 
+    #[inline]
     fn from_bytes(bytes: &[u8]) -> Self {
         match bytes.len() {
             1 => Self::Luma(Pixel::from_bytes(bytes)),
@@ -1514,6 +1571,7 @@ impl Pixel for Dynamic {
         }
     }
 
+    #[inline]
     fn as_bytes(&self) -> Self::Data {
         match self {
             Self::BitPixel(pixel) => pixel.as_bytes().to_vec(),
@@ -1523,6 +1581,7 @@ impl Pixel for Dynamic {
         }
     }
 
+    #[inline]
     fn merge_with_alpha(self, other: Self, alpha: u8) -> Self {
         match (self, other) {
             (Self::BitPixel(pixel), Self::BitPixel(other)) => {
@@ -1549,6 +1608,7 @@ impl Pixel for Dynamic {
 impl Not for Dynamic {
     type Output = Self;
 
+    #[inline]
     fn not(self) -> Self::Output {
         match self {
             Self::BitPixel(pixel) => Self::BitPixel(!pixel),
@@ -1560,6 +1620,7 @@ impl Not for Dynamic {
 }
 
 impl Alpha for Dynamic {
+    #[inline]
     fn alpha(&self) -> u8 {
         match self {
             Self::Rgba(pixel) => pixel.alpha(),
@@ -1567,6 +1628,7 @@ impl Alpha for Dynamic {
         }
     }
 
+    #[inline]
     fn with_alpha(self, alpha: u8) -> Self {
         match self {
             Self::Rgba(pixel) => Self::Rgba(pixel.with_alpha(alpha)),
@@ -1611,12 +1673,14 @@ macro_rules! impl_dynamic {
 impl_dynamic!(BitPixel, Luma, Rgb, Rgba);
 
 impl From<Rgb> for BitPixel {
+    #[inline]
     fn from(rgb: Rgb) -> Self {
         Self(rgb.luminance() > 127)
     }
 }
 
 impl From<Rgba> for BitPixel {
+    #[inline]
     fn from(rgba: Rgba) -> Self {
         Self(rgba.luminance() > 127)
     }
@@ -1641,18 +1705,21 @@ macro_rules! impl_from_bitpixel {
 impl_from_bitpixel!(Rgb, Rgba);
 
 impl From<BitPixel> for Luma {
+    #[inline]
     fn from(bit: BitPixel) -> Self {
         Self(if bit.value() { 255 } else { 0 })
     }
 }
 
 impl From<Luma> for BitPixel {
+    #[inline]
     fn from(l: Luma) -> Self {
         Self(l.value() > 127)
     }
 }
 
 impl From<Rgb> for Luma {
+    #[inline]
     fn from(Rgb { r, g, b }: Rgb) -> Self {
         #[allow(clippy::cast_sign_loss, clippy::cast_possible_truncation)]
         Self(f32::from(b).mul_add(0.114, f32::from(r).mul_add(0.299, f32::from(g) * 0.587)) as u8)
@@ -1660,18 +1727,21 @@ impl From<Rgb> for Luma {
 }
 
 impl From<Rgba> for Luma {
+    #[inline]
     fn from(rgba: Rgba) -> Self {
         Self(Rgb::from(rgba).luminance())
     }
 }
 
 impl From<Luma> for Rgb {
+    #[inline]
     fn from(Luma(l): Luma) -> Self {
         Self { r: l, g: l, b: l }
     }
 }
 
 impl From<Luma> for Rgba {
+    #[inline]
     fn from(Luma(l): Luma) -> Self {
         Self {
             r: l,
@@ -1683,12 +1753,14 @@ impl From<Luma> for Rgba {
 }
 
 impl From<Rgba> for Rgb {
+    #[inline]
     fn from(Rgba { r, g, b, .. }: Rgba) -> Self {
         Self { r, g, b }
     }
 }
 
 impl From<Rgb> for Rgba {
+    #[inline]
     fn from(Rgb { r, g, b }: Rgb) -> Self {
         Self { r, g, b, a: 255 }
     }
@@ -1717,30 +1789,36 @@ pub trait TrueColor: Pixel {
 
 #[allow(clippy::trait_duplication_in_bounds)]
 impl<P: Pixel + Copy + From<Rgb> + From<Rgba> + Into<Rgb> + Into<Rgba>> TrueColor for P {
+    #[inline]
     fn as_rgb_tuple(&self) -> (u8, u8, u8) {
         let Rgb { r, g, b } = (*self).into();
 
         (r, g, b)
     }
 
+    #[inline]
     fn as_rgba_tuple(&self) -> (u8, u8, u8, u8) {
         let Rgba { r, g, b, a } = (*self).into();
 
         (r, g, b, a)
     }
 
+    #[inline]
     fn from_rgb_tuple((r, g, b): (u8, u8, u8)) -> Self {
         From::<Rgb>::from(Rgb { r, g, b })
     }
 
+    #[inline]
     fn from_rgba_tuple((r, g, b, a): (u8, u8, u8, u8)) -> Self {
         From::<Rgba>::from(Rgba { r, g, b, a })
     }
 
+    #[inline]
     fn into_rgb(self) -> Rgb {
         self.into()
     }
 
+    #[inline]
     fn into_rgba(self) -> Rgba {
         self.into()
     }
@@ -1780,6 +1858,7 @@ pub trait Paletted: Pixel {
     ///
     /// # Panics
     /// * The palette index is invalid/out of bounds.
+    #[inline]
     fn color(&self, palette: &[Self::Color]) -> Self::Color {
         *palette
             .get(self.palette_index().into())
@@ -1842,6 +1921,7 @@ impl<C: TrueColor> Paletted8<C> {
 
     /// Returns the palette index this pixel holds.
     #[must_use]
+    #[inline]
     pub const fn index(self) -> u8 {
         self.0
     }
@@ -1883,6 +1963,7 @@ impl<C: TrueColor> Pixel for Paletted8<C> {
     type Color = C;
     type Data = [u8; 1];
 
+    #[inline]
     fn map_subpixels<F, A>(self, _f: F, _a: A) -> Self
     where
         F: Fn(Self::Subpixel) -> Self::Subpixel,
@@ -1920,14 +2001,17 @@ impl<C: TrueColor> Pixel for Paletted8<C> {
         Ok(Self::new(data[0]))
     }
 
+    #[inline]
     fn from_bytes(bytes: &[u8]) -> Self {
         Self::new(bytes[0])
     }
 
+    #[inline]
     fn as_bytes(&self) -> Self::Data {
         [self.0]
     }
 
+    #[inline]
     fn merge_with_alpha(self, _other: Self, _alpha: u8) -> Self {
         palette_unsupported!("merge", "`Image::edit_colors` with a `PaletteResolver`")
     }
@@ -1936,20 +2020,24 @@ impl<C: TrueColor> Pixel for Paletted8<C> {
         palette_unsupported!("build", "`Image::quantize`")
     }
 
+    #[inline]
     fn as_rgb(&self) -> Rgb {
         palette_unsupported!("convert to RGB from", "`Image::color_at`")
     }
 
+    #[inline]
     fn as_rgba(&self) -> Rgba {
         palette_unsupported!("convert to RGBA from", "`Image::color_at`")
     }
 }
 
 impl<C: TrueColor> Paletted for Paletted8<C> {
+    #[inline]
     fn from_index(index: u8) -> Self {
         Self::new(index)
     }
 
+    #[inline]
     fn palette_index(&self) -> u8 {
         self.0
     }
