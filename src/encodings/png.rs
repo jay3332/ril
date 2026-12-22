@@ -2,7 +2,7 @@ use super::ColorType;
 use crate::{
     encode::{self, Decoder, Encoder, FrameIterator},
     pixel::assume_pixel_from_palette,
-    DisposalMethod, Dynamic, Frame, Image, ImageFormat, LoopCount, OverlayMode, Pixel, Rgb, Rgba,
+    DisposalMethod, Dynamic, Frame, Image, ImageFormat, LoopCount, Pixel, Rgb, Rgba,
 };
 
 pub use png::{AdaptiveFilterType, Compression, FilterType};
@@ -10,7 +10,6 @@ use std::{
     borrow::Cow,
     io::{Read, Write},
     marker::PhantomData,
-    num::NonZeroU32,
     sync::Arc,
     time::Duration,
 };
@@ -98,6 +97,26 @@ pub struct PngEncoder<P: Pixel, W: Write> {
     writer: png::Writer<W>,
     dimensions: (u32, u32),
     _marker: PhantomData<P>,
+}
+
+/// Expands samples that are smaller than a byte so that every sample takes up a byte.
+fn unpack_samples<'a>(buffer: &'a [u8], output: &png::OutputInfo) -> Cow<'a, [u8]> {
+    let depth = output.bit_depth as usize;
+    if depth >= 8 {
+        return Cow::Borrowed(buffer);
+    }
+
+    // Only grayscale and indexed images can have a depth of less than 8, and both have one channel
+    let mask = (1 << depth) - 1;
+    buffer
+        .chunks_exact(output.line_size)
+        .flat_map(|row| {
+            (0..output.width as usize).map(move |x| {
+                let bit = x * depth;
+                (row[bit / 8] >> (8 - depth - bit % 8)) & mask
+            })
+        })
+        .collect()
 }
 
 impl<P: Pixel, W: Write> Encoder<P, W> for PngEncoder<P, W> {
@@ -211,6 +230,7 @@ impl<P: Pixel, R: Read> PngDecoder<P, R> {
 fn read_data<P: Pixel>(
     buffer: &[u8],
     info: &png::Info,
+    output: &png::OutputInfo,
 ) -> crate::Result<(Vec<P>, Option<Arc<[P::Color]>>)> {
     let color_type: ColorType = info.color_type.into();
     let bit_depth = info.bit_depth as u8;
@@ -241,7 +261,9 @@ fn read_data<P: Pixel>(
             .collect::<Arc<[_]>>()
     });
 
-    let chunks = buffer.chunks_exact(info.bytes_per_pixel());
+    // The buffer is sized for the whole canvas, but this frame could be smaller
+    let samples = unpack_samples(&buffer[..output.buffer_size()], output);
+    let chunks = samples.chunks_exact(info.bytes_per_pixel());
     let data = if P::COLOR_TYPE.is_paletted() {
         let palette = palette.as_deref().expect("no palette for paletted image?");
         chunks
@@ -271,19 +293,10 @@ impl<P: Pixel, R: Read> Decoder<P, R> for PngDecoder<P, R> {
 
         // Here we are decoding a single image, so only capture the first frame:
         let buffer = &mut vec![0; reader.output_buffer_size()];
-        reader.next_frame(buffer)?;
+        let output = reader.next_frame(buffer)?;
+        let (data, palette) = read_data(buffer, reader.info(), &output)?;
 
-        let info = reader.info();
-        let (data, palette) = read_data(buffer, info)?;
-
-        Ok(Image {
-            width: NonZeroU32::new(info.width).unwrap(),
-            height: NonZeroU32::new(info.height).unwrap(),
-            data,
-            format: ImageFormat::Png,
-            overlay: OverlayMode::default(),
-            palette,
-        })
+        Image::from_decoded(output.width, output.height, data, ImageFormat::Png, palette)
     }
 
     fn decode_sequence(&mut self, stream: R) -> crate::Result<Self::Sequence> {
@@ -318,7 +331,7 @@ impl<P: Pixel, R: Read> ApngFrameIterator<P, R> {
     fn next_frame(&mut self) -> crate::Result<(Vec<P>, Option<Arc<[P::Color]>>, png::OutputInfo)> {
         let buffer = &mut vec![0; self.reader.output_buffer_size()];
         let info = self.reader.next_frame(buffer)?;
-        let (data, palette) = read_data(buffer, self.info())?;
+        let (data, palette) = read_data(buffer, self.info(), &info)?;
 
         Ok((data, palette, info))
     }
@@ -347,16 +360,22 @@ impl<P: Pixel, R: Read> Iterator for ApngFrameIterator<P, R> {
 
         let (data, palette, output_info) = match self.next_frame() {
             Ok(o) => o,
-            Err(e) => return Some(Err(e)),
+            Err(e) => {
+                // The decoder cannot recover from errors, so stop instead of failing forever
+                self.seq = self.len();
+                return Some(Err(e));
+            }
         };
 
-        let inner = Image {
-            width: NonZeroU32::new(output_info.width).unwrap(),
-            height: NonZeroU32::new(output_info.height).unwrap(),
+        let inner = match Image::from_decoded(
+            output_info.width,
+            output_info.height,
             data,
-            format: ImageFormat::Png,
-            overlay: OverlayMode::default(),
+            ImageFormat::Png,
             palette,
+        ) {
+            Ok(image) => image,
+            Err(e) => return Some(Err(e)),
         };
 
         self.seq += 1;
