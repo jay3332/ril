@@ -1,5 +1,8 @@
 use crate::{
-    error::{Error::InvalidExtension, Result},
+    error::{
+        Error::{InvalidExtension, UnsupportedFormat},
+        Result,
+    },
     FrameIterator, Image, Pixel,
 };
 use std::{
@@ -150,9 +153,8 @@ impl ImageFormat {
     ///
     /// # Errors
     /// * An error occured while encoding.
-    ///
-    /// # Panics
-    /// * No encoder implementation is found for this image encoding.
+    /// * `UnsupportedFormat`: No encoder is available for the format. Is its cargo feature
+    ///   enabled?
     #[cfg_attr(
         not(any(feature = "png", feature = "gif", feature = "jpeg", feature = "webp")),
         allow(unused_variables, unreachable_code)
@@ -167,10 +169,7 @@ impl ImageFormat {
             Self::Gif => gif::GifEncoder::encode_static(image, dest),
             #[cfg(feature = "webp")]
             Self::WebP => webp::WebPStaticEncoder::encode_static(image, dest),
-            _ => panic!(
-                "No encoder implementation is found for this image format. \
-                 Did you forget to enable the feature?"
-            ),
+            _ => Err(UnsupportedFormat(*self)),
         }
     }
 
@@ -179,9 +178,8 @@ impl ImageFormat {
     ///
     /// # Errors
     /// * An error occured while encoding.
-    ///
-    /// # Panics
-    /// * No encoder implementation is found for this image encoding.
+    /// * `UnsupportedFormat`: No encoder is available for the format. Is its cargo feature
+    ///   enabled?
     #[cfg_attr(
         not(any(feature = "png", feature = "gif", feature = "jpeg", feature = "webp")),
         allow(unused_variables, unreachable_code)
@@ -200,10 +198,7 @@ impl ImageFormat {
             Self::Gif => gif::GifEncoder::encode_sequence(seq, dest),
             #[cfg(feature = "webp")]
             Self::WebP => webp::WebPMuxEncoder::encode_sequence(seq, dest),
-            _ => panic!(
-                "No encoder implementation is found for this image format. \
-                 Did you forget to enable the feature?"
-            ),
+            _ => Err(UnsupportedFormat(*self)),
         }
     }
 
@@ -211,9 +206,8 @@ impl ImageFormat {
     ///
     /// # Errors
     /// * An error occured while decoding.
-    ///
-    /// # Panics
-    /// * No decoder implementation is found for this image encoding.
+    /// * `UnsupportedFormat`: No decoder is available for the format. Is its cargo feature
+    ///   enabled?
     #[cfg_attr(
         not(any(feature = "png", feature = "gif", feature = "jpeg", feature = "webp")),
         allow(unused_variables, unreachable_code)
@@ -229,10 +223,7 @@ impl ImageFormat {
             Self::Gif => gif::GifDecoder::new().decode(stream),
             #[cfg(feature = "webp")]
             Self::WebP => webp::WebPDecoder::default().decode(stream),
-            _ => panic!(
-                "No encoder implementation is found for this image format. \
-                 Did you forget to enable the feature?"
-            ),
+            _ => Err(UnsupportedFormat(*self)),
         }
     }
 
@@ -240,9 +231,8 @@ impl ImageFormat {
     ///
     /// # Errors
     /// * An error occured while decoding.
-    ///
-    /// # Panics
-    /// * No decoder implementation is found for this image encoding.
+    /// * `UnsupportedFormat`: No decoder is available for the format. Is its cargo feature
+    ///   enabled?
     #[cfg_attr(
         not(any(feature = "png", feature = "gif", feature = "jpeg", feature = "webp")),
         allow(unused_variables, unreachable_code)
@@ -261,10 +251,7 @@ impl ImageFormat {
             Self::Gif => Box::new(gif::GifDecoder::new().decode_sequence(stream)?),
             #[cfg(feature = "webp")]
             Self::WebP => Box::new(webp::WebPDecoder::default().decode_sequence(stream)?),
-            _ => panic!(
-                "No encoder implementation is found for this image format. \
-                 Did you forget to enable the feature?"
-            ),
+            _ => return Err(UnsupportedFormat(*self)),
         })
     }
 }

@@ -308,9 +308,8 @@ impl<P: Pixel> ImageSequence<P> {
     ///
     /// # Errors
     /// * `DecodingError`: The image could not be decoded, maybe it is corrupt.
-    ///
-    /// # Panics
-    /// * No decoder implementation for the given encoding format.
+    /// * `UnsupportedFormat`: No decoder is available for the format. Is its cargo feature
+    ///   enabled?
     pub fn from_bytes<'a>(
         format: ImageFormat,
         bytes: &'a [u8],
@@ -341,9 +340,8 @@ impl<P: Pixel> ImageSequence<P> {
     /// * `DecodingError`: The image could not be decoded, maybe it is corrupt.
     /// * `UnknownEncodingFormat`: Could not infer the encoding from the image. Try explicitly
     ///   specifying it.
-    ///
-    /// # Panics
-    /// * No decoder implementation for the given encoding format.
+    /// * `UnsupportedFormat`: No decoder is available for the format. Is its cargo feature
+    ///   enabled?
     pub fn from_bytes_inferred<'a>(bytes: &'a [u8]) -> Result<Box<dyn FrameIterator<P> + 'a>>
     where
         P: 'a,
@@ -383,9 +381,8 @@ impl<P: Pixel> ImageSequence<P> {
     ///
     /// # Errors
     /// * An error occured during encoding.
-    ///
-    /// # Panics
-    /// * No encoder implementation for the given encoding format.
+    /// * `UnsupportedFormat`: No encoder is available for the format. Is its cargo feature
+    ///   enabled?
     pub fn encode(&self, encoding: ImageFormat, dest: impl Write) -> Result<()> {
         encoding.run_sequence_encoder(self, dest)
     }
@@ -395,9 +392,8 @@ impl<P: Pixel> ImageSequence<P> {
     ///
     /// # Errors
     /// * An error occured during encoding.
-    ///
-    /// # Panics
-    /// * No encoder implementation for the given encoding format.
+    /// * `UnsupportedFormat`: No encoder is available for the format. Is its cargo feature
+    ///   enabled?
     pub fn save(&self, encoding: ImageFormat, path: impl AsRef<Path>) -> Result<()> {
         let mut file = File::create(path).map_err(Error::IoError)?;
         self.encode(encoding, &mut file)
@@ -415,9 +411,8 @@ impl<P: Pixel> ImageSequence<P> {
     /// # Errors
     /// * Could not infer encoding format.
     /// * An error occured during encoding.
-    ///
-    /// # Panics
-    /// * No encoder implementation for the given encoding format.
+    /// * `UnsupportedFormat`: No encoder is available for the format. Is its cargo feature
+    ///   enabled?
     pub fn save_inferred(&self, path: impl AsRef<Path>) -> Result<()> {
         let encoding = ImageFormat::from_path(path.as_ref())?;
 
