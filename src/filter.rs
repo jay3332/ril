@@ -239,11 +239,11 @@ trait Kernel<E: Copy + 'static>: Filter {
 /// # use ril::prelude::*;
 /// # fn main() -> ril::Result<()> {
 /// // Create a convolution filter with a 7x7 kernel for box blur
-/// const BLUR: Convolution<7, 7, 3, Rgb> = Convolution::box_blur();
+/// let blur: Convolution<7, 7, 3, Rgb> = Convolution::box_blur();
 ///
 /// // Load an image, apply the filter, and save the result
 /// Image::<Rgb>::open("puffins.jpg")?
-///    .filtered(&BLUR)
+///    .filtered(&blur)
 ///    .save_inferred("blurry_puffins.png")?;
 /// # Ok(())
 /// # }
@@ -251,7 +251,6 @@ trait Kernel<E: Copy + 'static>: Filter {
 ///
 /// # See Also
 ///
-/// - [`Kernel`] for the trait that defines the kernel interface.
 /// - [`DynamicConvolution`] for a convolution filter with a dynamically allocated kernel.
 #[derive(Clone, Debug)]
 pub struct Convolution<
@@ -368,14 +367,14 @@ where
     ///
     /// # Example
     /// ```
-    /// # use ril::{Image, Rgb, filter::Convolution};
-    /// # fn main() -> ril::Result<()> {
-    /// let image = Image::<Rgb>::from_bytes_inferred(include_bytes!("../tests/sample.png"))?;
+    /// # use ril::prelude::*;
+    /// let image = Image::from_fn(16, 16, |x, y| Rgb::new(x as u8, y as u8, 0));
     ///
-    /// let filter = Convolution::identity();
-    /// image.filtered(&filter).save_inferred("../tests/out/docs_convolution_identity.png")?;
-    /// # Ok(())
-    /// # }
+    /// let filter: Convolution<3, 3, 3, Rgb> = Convolution::identity();
+    /// let filtered = image.clone().filtered(&filter);
+    ///
+    /// assert_eq!(filtered.data(), image.data());
+    /// ```
     #[must_use]
     pub const fn identity() -> Self
     where
