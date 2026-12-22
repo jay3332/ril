@@ -1,0 +1,297 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1.0"><meta name="generator" content="rustdoc"><meta name="description" content="Source of the Rust file `src/codec/webp/lossy/quantize.rs`."><title>quantize.rs - source</title><script>if(window.location.protocol!=="file:")document.head.insertAdjacentHTML("beforeend","SourceSerif4-Regular-6b053e98.ttf.woff2,FiraSans-Italic-81dc35de.woff2,FiraSans-Regular-0fe48ade.woff2,FiraSans-MediumItalic-ccf7e434.woff2,FiraSans-Medium-e1aa3f0a.woff2,SourceCodePro-Regular-8badfe75.ttf.woff2,SourceCodePro-Semibold-aa29a496.ttf.woff2".split(",").map(f=>`<link rel="preload" as="font" type="font/woff2"href="../../../../../static.files/${f}">`).join(""))</script><link rel="stylesheet" href="../../../../../static.files/normalize-9960930a.css"><link rel="stylesheet" href="../../../../../static.files/rustdoc-203241e4.css"><meta name="rustdoc-vars" data-root-path="../../../../../" data-static-root-path="../../../../../static.files/" data-current-crate="ril" data-themes="" data-resource-suffix="" data-rustdoc-version="1.100.1 (20ddd0171 2026-11-25)" data-channel="1.100.1" data-search-js="search-b167f383.js" data-stringdex-js="stringdex-b5109af9.js" data-settings-js="settings-170eb4bf.js" ><script src="../../../../../static.files/storage-41dd4d93.js"></script><script defer src="../../../../../static.files/src-script-813739b1.js"></script><script defer src="../../../../../src-files.js"></script><script defer src="../../../../../static.files/main-1814ead3.js"></script><noscript><link rel="stylesheet" href="../../../../../static.files/noscript-9f56287d.css"></noscript><link rel="alternate icon" type="image/png" href="../../../../../static.files/favicon-32x32-eab170b8.png"><link rel="icon" type="image/svg+xml" href="../../../../../static.files/favicon-044be391.svg"></head><body class="rustdoc src"><a class="skip-main-content" href="#main-content">Skip to main content</a><!--[if lte IE 11]><div class="warning">This old browser is unsupported and will most likely display funky things.</div><![endif]--><nav class="sidebar"><div class="src-sidebar-title"><h2>Files</h2></div></nav><div class="sidebar-resizer" title="Drag to resize sidebar"></div><main><section id="main-content" class="content" tabindex="-1"><div class="main-heading"><h1><div class="sub-heading">ril/codec/webp/lossy/</div>quantize.rs</h1><rustdoc-toolbar></rustdoc-toolbar></div><div class="example-wrap digits-3"><pre class="rust"><code><a href=#1 id=1 data-nosnippet>1</a><span class="doccomment">//! Transforms blocks and decides which levels to store for them.
+<a href=#2 id=2 data-nosnippet>2</a>
+<a href=#3 id=3 data-nosnippet>3</a></span><span class="kw">use super</span>::{
+<a href=#4 id=4 data-nosnippet>4</a>    cost::{Costs, MAX_LEVEL},
+<a href=#5 id=5 data-nosnippet>5</a>    predict::STRIDE,
+<a href=#6 id=6 data-nosnippet>6</a>    tables::{AC_FACTORS, DC_FACTORS, ZIGZAG},
+<a href=#7 id=7 data-nosnippet>7</a>};
+<a href=#8 id=8 data-nosnippet>8</a><span class="kw">use </span><span class="kw">crate</span>::codec::simd::{nonzero_mask_16, Bytes8, Ints};
+<a href=#9 id=9 data-nosnippet>9</a>
+<a href=#10 id=10 data-nosnippet>10</a><span class="doccomment">/// What a block costs, which is the error that it results in and how much space it takes up.
+<a href=#11 id=11 data-nosnippet>11</a>///
+<a href=#12 id=12 data-nosnippet>12</a>/// The error is 2^14 times the squared error of the pixels. The space is multiplied by [`Quantizers::lambda`].
+<a href=#13 id=13 data-nosnippet>13</a></span><span class="kw">pub type </span>Score = i64;
+<a href=#14 id=14 data-nosnippet>14</a>
+<a href=#15 id=15 data-nosnippet>15</a><span class="doccomment">/// Larger than any score, but adding some of these to each other still does not overflow.
+<a href=#16 id=16 data-nosnippet>16</a></span><span class="kw">const </span>NEVER: Score = i64::MAX / <span class="number">8</span>;
+<a href=#17 id=17 data-nosnippet>17</a>
+<a href=#18 id=18 data-nosnippet>18</a><span class="doccomment">/// The factors for one kind of block.
+<a href=#19 id=19 data-nosnippet>19</a></span><span class="attr">#[derive(Copy, Clone)]
+<a href=#20 id=20 data-nosnippet>20</a></span><span class="kw">pub struct </span>Quantizer {
+<a href=#21 id=21 data-nosnippet>21</a>    <span class="doccomment">/// The factors for the first and all other coefficients.
+<a href=#22 id=22 data-nosnippet>22</a>    </span>factors: [i16; <span class="number">2</span>],
+<a href=#23 id=23 data-nosnippet>23</a>    <span class="doccomment">/// These are `2^16 / factor`.
+<a href=#24 id=24 data-nosnippet>24</a>    </span>inverse: [i16; <span class="number">2</span>],
+<a href=#25 id=25 data-nosnippet>25</a>    <span class="doccomment">/// By how many bits the squared error has to be shifted.
+<a href=#26 id=26 data-nosnippet>26</a>    </span>shift: u32,
+<a href=#27 id=27 data-nosnippet>27</a>}
+<a href=#28 id=28 data-nosnippet>28</a>
+<a href=#29 id=29 data-nosnippet>29</a><span class="kw">impl </span>Quantizer {
+<a href=#30 id=30 data-nosnippet>30</a>    <span class="kw">fn </span>new(factors: [i32; <span class="number">2</span>], shift: u32) -&gt; <span class="self">Self </span>{
+<a href=#31 id=31 data-nosnippet>31</a>        <span class="self">Self </span>{
+<a href=#32 id=32 data-nosnippet>32</a>            factors: factors.map(|factor| factor <span class="kw">as </span>i16),
+<a href=#33 id=33 data-nosnippet>33</a>            inverse: factors.map(|factor| ((<span class="number">65536 </span>+ factor / <span class="number">2</span>) / factor) <span class="kw">as </span>i16),
+<a href=#34 id=34 data-nosnippet>34</a>            shift,
+<a href=#35 id=35 data-nosnippet>35</a>        }
+<a href=#36 id=36 data-nosnippet>36</a>    }
+<a href=#37 id=37 data-nosnippet>37</a>
+<a href=#38 id=38 data-nosnippet>38</a>    <span class="doccomment">/// Returns the factor of the constant component.
+<a href=#39 id=39 data-nosnippet>39</a>    </span><span class="kw">pub const fn </span>first_factor(<span class="kw-2">&amp;</span><span class="self">self</span>) -&gt; i16 {
+<a href=#40 id=40 data-nosnippet>40</a>        <span class="self">self</span>.factors[<span class="number">0</span>]
+<a href=#41 id=41 data-nosnippet>41</a>    }
+<a href=#42 id=42 data-nosnippet>42</a>
+<a href=#43 id=43 data-nosnippet>43</a>    <span class="doccomment">/// Returns a pair of vectors with a value for each coefficient.
+<a href=#44 id=44 data-nosnippet>44</a>    </span><span class="attr">#[inline(always)]
+<a href=#45 id=45 data-nosnippet>45</a>    </span><span class="kw">fn </span>spread([first, rest]: [i16; <span class="number">2</span>]) -&gt; [Ints; <span class="number">2</span>] {
+<a href=#46 id=46 data-nosnippet>46</a>        <span class="kw">let </span>rows = [first, rest, rest, rest, rest, rest, rest, rest];
+<a href=#47 id=47 data-nosnippet>47</a>        [Ints::new(<span class="kw-2">&amp;</span>rows), Ints::splat(rest)]
+<a href=#48 id=48 data-nosnippet>48</a>    }
+<a href=#49 id=49 data-nosnippet>49</a>}
+<a href=#50 id=50 data-nosnippet>50</a>
+<a href=#51 id=51 data-nosnippet>51</a><span class="doccomment">/// The factors for all kinds of blocks at a certain quality.
+<a href=#52 id=52 data-nosnippet>52</a></span><span class="attr">#[derive(Copy, Clone)]
+<a href=#53 id=53 data-nosnippet>53</a></span><span class="kw">pub struct </span>Quantizers {
+<a href=#54 id=54 data-nosnippet>54</a>    <span class="kw">pub </span>luma: Quantizer,
+<a href=#55 id=55 data-nosnippet>55</a>    <span class="kw">pub </span>constants: Quantizer,
+<a href=#56 id=56 data-nosnippet>56</a>    <span class="kw">pub </span>chroma: Quantizer,
+<a href=#57 id=57 data-nosnippet>57</a>    <span class="doccomment">/// How much worse a score becomes when something takes up more space.
+<a href=#58 id=58 data-nosnippet>58</a>    </span><span class="kw">pub </span>lambda: Score,
+<a href=#59 id=59 data-nosnippet>59</a>    <span class="doccomment">/// The same for comparing the magnitudes of coefficients.
+<a href=#60 id=60 data-nosnippet>60</a>    </span><span class="kw">pub </span>estimate: f32,
+<a href=#61 id=61 data-nosnippet>61</a>}
+<a href=#62 id=62 data-nosnippet>62</a>
+<a href=#63 id=63 data-nosnippet>63</a><span class="kw">impl </span>Quantizers {
+<a href=#64 id=64 data-nosnippet>64</a>    <span class="doccomment">/// Creates these from an index between 0 and 127.
+<a href=#65 id=65 data-nosnippet>65</a>    </span><span class="kw">pub fn </span>new(index: usize) -&gt; <span class="self">Self </span>{
+<a href=#66 id=66 data-nosnippet>66</a>        <span class="kw">let </span>(dc, ac) = (DC_FACTORS[index] <span class="kw">as </span>i32, AC_FACTORS[index] <span class="kw">as </span>i32);
+<a href=#67 id=67 data-nosnippet>67</a>        <span class="kw">let </span>chroma_dc = DC_FACTORS[index.min(<span class="number">117</span>)] <span class="kw">as </span>i32;
+<a href=#68 id=68 data-nosnippet>68</a>        <span class="self">Self </span>{
+<a href=#69 id=69 data-nosnippet>69</a>            luma: Quantizer::new([dc, ac], <span class="number">12</span>),
+<a href=#70 id=70 data-nosnippet>70</a>            constants: Quantizer::new([dc * <span class="number">2</span>, (ac * <span class="number">155 </span>/ <span class="number">100</span>).max(<span class="number">8</span>)], <span class="number">10</span>),
+<a href=#71 id=71 data-nosnippet>71</a>            chroma: Quantizer::new([chroma_dc, ac], <span class="number">12</span>),
+<a href=#72 id=72 data-nosnippet>72</a>            lambda: (<span class="number">1.2 </span>* (ac * ac) <span class="kw">as </span>f32) <span class="kw">as </span>i64,
+<a href=#73 id=73 data-nosnippet>73</a>            estimate: <span class="number">0.35 </span>* ac <span class="kw">as </span>f32,
+<a href=#74 id=74 data-nosnippet>74</a>        }
+<a href=#75 id=75 data-nosnippet>75</a>    }
+<a href=#76 id=76 data-nosnippet>76</a>}
+<a href=#77 id=77 data-nosnippet>77</a>
+<a href=#78 id=78 data-nosnippet>78</a><span class="doccomment">/// The coefficients of a block, or their levels.
+<a href=#79 id=79 data-nosnippet>79</a></span><span class="kw">pub type </span>Block = [i16; <span class="number">16</span>];
+<a href=#80 id=80 data-nosnippet>80</a>
+<a href=#81 id=81 data-nosnippet>81</a><span class="doccomment">/// Subtracts the prediction from two blocks that are next to each other, and transforms them.
+<a href=#82 id=82 data-nosnippet>82</a></span><span class="attr">#[inline(always)]
+<a href=#83 id=83 data-nosnippet>83</a></span><span class="kw">pub fn </span>transform_pair(rows: [(Bytes8, Bytes8); <span class="number">4</span>]) -&gt; [Ints; <span class="number">4</span>] {
+<a href=#84 id=84 data-nosnippet>84</a>    <span class="attr">#[inline(always)]
+<a href=#85 id=85 data-nosnippet>85</a>    </span><span class="kw">fn </span>pass&lt;<span class="kw">const </span>SHIFT: i32, <span class="kw">const </span>FIRST: i32&gt;([a, b, c, d]: [Ints; <span class="number">4</span>]) -&gt; [Ints; <span class="number">4</span>] {
+<a href=#86 id=86 data-nosnippet>86</a>        <span class="kw">let </span>(sum_0, sum_1) = (a.add(d), b.add(c));
+<a href=#87 id=87 data-nosnippet>87</a>        <span class="kw">let </span>(difference_0, difference_1) = (a.sub(d), b.sub(c));
+<a href=#88 id=88 data-nosnippet>88</a>        <span class="kw">let </span>scale = |value: Ints| {
+<a href=#89 id=89 data-nosnippet>89</a>            <span class="kw">if </span>FIRST == <span class="number">1 </span>{
+<a href=#90 id=90 data-nosnippet>90</a>                value.shift_left::&lt;<span class="number">3</span>&gt;()
+<a href=#91 id=91 data-nosnippet>91</a>            } <span class="kw">else </span>{
+<a href=#92 id=92 data-nosnippet>92</a>                value.add(Ints::splat(<span class="number">7</span>)).shift_right::&lt;<span class="number">4</span>&gt;()
+<a href=#93 id=93 data-nosnippet>93</a>            }
+<a href=#94 id=94 data-nosnippet>94</a>        };
+<a href=#95 id=95 data-nosnippet>95</a>        [
+<a href=#96 id=96 data-nosnippet>96</a>            scale(sum_0.add(sum_1)),
+<a href=#97 id=97 data-nosnippet>97</a>            difference_1
+<a href=#98 id=98 data-nosnippet>98</a>                .combine(<span class="number">2217</span>, difference_0, <span class="number">5352</span>)
+<a href=#99 id=99 data-nosnippet>99</a>                .narrow::&lt;SHIFT&gt;(),
+<a href=#100 id=100 data-nosnippet>100</a>            scale(sum_0.sub(sum_1)),
+<a href=#101 id=101 data-nosnippet>101</a>            difference_0
+<a href=#102 id=102 data-nosnippet>102</a>                .combine(<span class="number">2217</span>, difference_1, -<span class="number">5352</span>)
+<a href=#103 id=103 data-nosnippet>103</a>                .narrow::&lt;SHIFT&gt;(),
+<a href=#104 id=104 data-nosnippet>104</a>        ]
+<a href=#105 id=105 data-nosnippet>105</a>    }
+<a href=#106 id=106 data-nosnippet>106</a>
+<a href=#107 id=107 data-nosnippet>107</a>    <span class="kw">let </span>rows =
+<a href=#108 id=108 data-nosnippet>108</a>        rows.map(|(source, prediction)| Ints::from_bytes(source).sub(Ints::from_bytes(prediction)));
+<a href=#109 id=109 data-nosnippet>109</a>    <span class="kw">let </span>columns = Ints::transpose_halves(pass::&lt;<span class="number">9</span>, <span class="number">1</span>&gt;(rows));
+<a href=#110 id=110 data-nosnippet>110</a>    Ints::transpose_halves(pass::&lt;<span class="number">16</span>, <span class="number">0</span>&gt;(columns))
+<a href=#111 id=111 data-nosnippet>111</a>}
+<a href=#112 id=112 data-nosnippet>112</a>
+<a href=#113 id=113 data-nosnippet>113</a><span class="doccomment">/// Loads 8 pixels of 4 rows from both the image and its prediction.
+<a href=#114 id=114 data-nosnippet>114</a></span><span class="attr">#[inline(always)]
+<a href=#115 id=115 data-nosnippet>115</a></span><span class="kw">pub fn </span>load_rows(source: <span class="kw-2">&amp;</span>[u8], prediction: <span class="kw-2">&amp;</span>[u8], start: usize) -&gt; [(Bytes8, Bytes8); <span class="number">4</span>] {
+<a href=#116 id=116 data-nosnippet>116</a>    <span class="kw">let </span>load =
+<a href=#117 id=117 data-nosnippet>117</a>        |pixels: <span class="kw-2">&amp;</span>[u8], y: usize| Bytes8::new(<span class="kw-2">*</span>pixels[start + y * STRIDE..].first_chunk().unwrap());
+<a href=#118 id=118 data-nosnippet>118</a>    std::array::from_fn(|y| (load(source, y), load(prediction, y)))
+<a href=#119 id=119 data-nosnippet>119</a>}
+<a href=#120 id=120 data-nosnippet>120</a>
+<a href=#121 id=121 data-nosnippet>121</a><span class="doccomment">/// Splits rows of two blocks into the blocks.
+<a href=#122 id=122 data-nosnippet>122</a></span><span class="attr">#[inline(always)]
+<a href=#123 id=123 data-nosnippet>123</a></span><span class="kw">pub fn </span>split_pair(rows: [Ints; <span class="number">4</span>]) -&gt; [Block; <span class="number">2</span>] {
+<a href=#124 id=124 data-nosnippet>124</a>    <span class="kw">let </span>rows = rows.map(Ints::to_array);
+<a href=#125 id=125 data-nosnippet>125</a>    [<span class="number">0</span>, <span class="number">4</span>].map(|start| std::array::from_fn(|i| rows[i / <span class="number">4</span>][start + i % <span class="number">4</span>]))
+<a href=#126 id=126 data-nosnippet>126</a>}
+<a href=#127 id=127 data-nosnippet>127</a>
+<a href=#128 id=128 data-nosnippet>128</a><span class="doccomment">/// Returns the sums of the magnitudes of all coefficients in two blocks.
+<a href=#129 id=129 data-nosnippet>129</a></span><span class="attr">#[inline(always)]
+<a href=#130 id=130 data-nosnippet>130</a></span><span class="kw">pub fn </span>sum_pair(rows: [Ints; <span class="number">4</span>]) -&gt; [i32; <span class="number">2</span>] {
+<a href=#131 id=131 data-nosnippet>131</a>    <span class="kw">let </span>[a, b, c, d] = rows.map(Ints::abs);
+<a href=#132 id=132 data-nosnippet>132</a>    a.add(b).add(c.add(d)).sum_halves()
+<a href=#133 id=133 data-nosnippet>133</a>}
+<a href=#134 id=134 data-nosnippet>134</a>
+<a href=#135 id=135 data-nosnippet>135</a><span class="doccomment">/// Transforms the constant components of all blocks.
+<a href=#136 id=136 data-nosnippet>136</a></span><span class="kw">pub fn </span>transform_constants(blocks: <span class="kw-2">&amp;</span>[Block; <span class="number">16</span>]) -&gt; Block {
+<a href=#137 id=137 data-nosnippet>137</a>    <span class="kw">let </span><span class="kw-2">mut </span>rows = [<span class="number">0</span>; <span class="number">16</span>];
+<a href=#138 id=138 data-nosnippet>138</a>    <span class="kw">for </span>(row, blocks) <span class="kw">in </span>rows.chunks_exact_mut(<span class="number">4</span>).zip(blocks.chunks_exact(<span class="number">4</span>)) {
+<a href=#139 id=139 data-nosnippet>139</a>        <span class="kw">let </span>[a, b, c, d] = [<span class="number">0</span>, <span class="number">1</span>, <span class="number">2</span>, <span class="number">3</span>].map(|i| blocks[i][<span class="number">0</span>] <span class="kw">as </span>i32);
+<a href=#140 id=140 data-nosnippet>140</a>        <span class="kw">let </span>(sum_0, sum_1, difference_0, difference_1) = (a + b, c + d, a - b, c - d);
+<a href=#141 id=141 data-nosnippet>141</a>        row[<span class="number">0</span>] = sum_0 + sum_1;
+<a href=#142 id=142 data-nosnippet>142</a>        row[<span class="number">1</span>] = sum_0 - sum_1;
+<a href=#143 id=143 data-nosnippet>143</a>        row[<span class="number">2</span>] = difference_0 - difference_1;
+<a href=#144 id=144 data-nosnippet>144</a>        row[<span class="number">3</span>] = difference_0 + difference_1;
+<a href=#145 id=145 data-nosnippet>145</a>    }
+<a href=#146 id=146 data-nosnippet>146</a>    <span class="kw">let </span><span class="kw-2">mut </span>out = [<span class="number">0</span>; <span class="number">16</span>];
+<a href=#147 id=147 data-nosnippet>147</a>    <span class="kw">for </span>x <span class="kw">in </span><span class="number">0</span>..<span class="number">4 </span>{
+<a href=#148 id=148 data-nosnippet>148</a>        <span class="kw">let </span>[a, b, c, d] = [<span class="number">0</span>, <span class="number">4</span>, <span class="number">8</span>, <span class="number">12</span>].map(|row| rows[row + x]);
+<a href=#149 id=149 data-nosnippet>149</a>        <span class="kw">let </span>(sum_0, sum_1, difference_0, difference_1) = (a + b, c + d, a - b, c - d);
+<a href=#150 id=150 data-nosnippet>150</a>        out[x] = ((sum_0 + sum_1) &gt;&gt; <span class="number">1</span>) <span class="kw">as </span>i16;
+<a href=#151 id=151 data-nosnippet>151</a>        out[<span class="number">4 </span>+ x] = ((sum_0 - sum_1) &gt;&gt; <span class="number">1</span>) <span class="kw">as </span>i16;
+<a href=#152 id=152 data-nosnippet>152</a>        out[<span class="number">8 </span>+ x] = ((difference_0 - difference_1) &gt;&gt; <span class="number">1</span>) <span class="kw">as </span>i16;
+<a href=#153 id=153 data-nosnippet>153</a>        out[<span class="number">12 </span>+ x] = ((difference_0 + difference_1) &gt;&gt; <span class="number">1</span>) <span class="kw">as </span>i16;
+<a href=#154 id=154 data-nosnippet>154</a>    }
+<a href=#155 id=155 data-nosnippet>155</a>    out
+<a href=#156 id=156 data-nosnippet>156</a>}
+<a href=#157 id=157 data-nosnippet>157</a>
+<a href=#158 id=158 data-nosnippet>158</a><span class="doccomment">/// The position after the last coefficient whose bit is set, for both halves of a mask.
+<a href=#159 id=159 data-nosnippet>159</a></span><span class="kw">static </span>ENDS: [[u8; <span class="number">256</span>]; <span class="number">2</span>] = {
+<a href=#160 id=160 data-nosnippet>160</a>    <span class="kw">let </span><span class="kw-2">mut </span>ends = [[<span class="number">0</span>; <span class="number">256</span>]; <span class="number">2</span>];
+<a href=#161 id=161 data-nosnippet>161</a>    <span class="kw">let </span><span class="kw-2">mut </span>position = <span class="number">0</span>;
+<a href=#162 id=162 data-nosnippet>162</a>    <span class="kw">while </span>position &lt; <span class="number">16 </span>{
+<a href=#163 id=163 data-nosnippet>163</a>        <span class="kw">let </span>index = ZIGZAG[position] <span class="kw">as </span>usize;
+<a href=#164 id=164 data-nosnippet>164</a>        <span class="kw">let </span><span class="kw-2">mut </span>mask = <span class="number">0</span>;
+<a href=#165 id=165 data-nosnippet>165</a>        <span class="kw">while </span>mask &lt; <span class="number">256 </span>{
+<a href=#166 id=166 data-nosnippet>166</a>            <span class="kw">if </span>mask &gt;&gt; (index % <span class="number">8</span>) &amp; <span class="number">1 </span>!= <span class="number">0 </span>{
+<a href=#167 id=167 data-nosnippet>167</a>                ends[index / <span class="number">8</span>][mask] = position <span class="kw">as </span>u8 + <span class="number">1</span>;
+<a href=#168 id=168 data-nosnippet>168</a>            }
+<a href=#169 id=169 data-nosnippet>169</a>            mask += <span class="number">1</span>;
+<a href=#170 id=170 data-nosnippet>170</a>        }
+<a href=#171 id=171 data-nosnippet>171</a>        position += <span class="number">1</span>;
+<a href=#172 id=172 data-nosnippet>172</a>    }
+<a href=#173 id=173 data-nosnippet>173</a>    ends
+<a href=#174 id=174 data-nosnippet>174</a>};
+<a href=#175 id=175 data-nosnippet>175</a>
+<a href=#176 id=176 data-nosnippet>176</a><span class="doccomment">/// Finds the levels of a block that have the best score, which is returned along with the position after the
+<a href=#177 id=177 data-nosnippet>177</a>/// last one that is not zero.
+<a href=#178 id=178 data-nosnippet>178</a></span><span class="attr">#[inline]
+<a href=#179 id=179 data-nosnippet>179</a></span><span class="kw">pub fn </span>quantize(
+<a href=#180 id=180 data-nosnippet>180</a>    costs: <span class="kw-2">&amp;</span>Costs,
+<a href=#181 id=181 data-nosnippet>181</a>    lambda: Score,
+<a href=#182 id=182 data-nosnippet>182</a>    quantizer: <span class="kw-2">&amp;</span>Quantizer,
+<a href=#183 id=183 data-nosnippet>183</a>    (kind, context): (usize, usize),
+<a href=#184 id=184 data-nosnippet>184</a>    first: usize,
+<a href=#185 id=185 data-nosnippet>185</a>    coefficients: <span class="kw-2">&amp;</span>Block,
+<a href=#186 id=186 data-nosnippet>186</a>    levels: <span class="kw-2">&amp;mut </span>Block,
+<a href=#187 id=187 data-nosnippet>187</a>) -&gt; (Score, usize) {
+<a href=#188 id=188 data-nosnippet>188</a>    <span class="doccomment">/// Ends the block instead of adding another level.
+<a href=#189 id=189 data-nosnippet>189</a>    </span><span class="kw">const </span>END: u16 = u16::MAX;
+<a href=#190 id=190 data-nosnippet>190</a>
+<a href=#191 id=191 data-nosnippet>191</a>    <span class="kw">let </span><span class="kw-2">mut </span>values = <span class="kw-2">*</span>coefficients;
+<a href=#192 id=192 data-nosnippet>192</a>    <span class="kw">if </span>first == <span class="number">1 </span>{
+<a href=#193 id=193 data-nosnippet>193</a>        values[<span class="number">0</span>] = <span class="number">0</span>;
+<a href=#194 id=194 data-nosnippet>194</a>    }
+<a href=#195 id=195 data-nosnippet>195</a>    <span class="kw">let </span>rows = [<span class="number">0</span>, <span class="number">8</span>].map(|start| Ints::new(values[start..].first_chunk().unwrap()));
+<a href=#196 id=196 data-nosnippet>196</a>    <span class="kw">let </span>magnitudes = rows.map(Ints::abs);
+<a href=#197 id=197 data-nosnippet>197</a>    <span class="kw">let </span>error: i32 = magnitudes.iter().map(|<span class="kw-2">&amp;</span>a| a.sum_of_products(a)).sum();
+<a href=#198 id=198 data-nosnippet>198</a>    <span class="kw">let </span>error = (error <span class="kw">as </span>Score) &lt;&lt; quantizer.shift;
+<a href=#199 id=199 data-nosnippet>199</a>    <span class="kw">let </span>price = |cost: u32| cost <span class="kw">as </span>Score * lambda;
+<a href=#200 id=200 data-nosnippet>200</a>
+<a href=#201 id=201 data-nosnippet>201</a>    <span class="comment">// Rounding to the nearest level results in the largest one that could be useful
+<a href=#202 id=202 data-nosnippet>202</a>    </span><span class="kw">let </span>[factors, inverse] = [quantizer.factors, quantizer.inverse].map(Quantizer::spread);
+<a href=#203 id=203 data-nosnippet>203</a>    <span class="kw">let </span>nearest: [Ints; <span class="number">2</span>] = std::array::from_fn(|i| {
+<a href=#204 id=204 data-nosnippet>204</a>        <span class="kw">let </span>half = factors[i].shift_right::&lt;<span class="number">1</span>&gt;();
+<a href=#205 id=205 data-nosnippet>205</a>        magnitudes[i].add(half).mul_high_unsigned(inverse[i])
+<a href=#206 id=206 data-nosnippet>206</a>    });
+<a href=#207 id=207 data-nosnippet>207</a>    <span class="kw">let </span>mask = nonzero_mask_16(nearest[<span class="number">0</span>], nearest[<span class="number">1</span>]);
+<a href=#208 id=208 data-nosnippet>208</a>    <span class="kw">let </span>end = ENDS[<span class="number">0</span>][mask <span class="kw">as </span>usize &amp; <span class="number">255</span>].max(ENDS[<span class="number">1</span>][mask <span class="kw">as </span>usize &gt;&gt; <span class="number">8</span>]) <span class="kw">as </span>usize;
+<a href=#209 id=209 data-nosnippet>209</a>    <span class="kw">let </span>none = price(costs.has_next(kind, first, context, <span class="bool-val">false</span>));
+<a href=#210 id=210 data-nosnippet>210</a>    <span class="kw-2">*</span>levels = [<span class="number">0</span>; <span class="number">16</span>];
+<a href=#211 id=211 data-nosnippet>211</a>    <span class="kw">if </span>end &lt;= first {
+<a href=#212 id=212 data-nosnippet>212</a>        <span class="kw">return </span>(error + none, first);
+<a href=#213 id=213 data-nosnippet>213</a>    }
+<a href=#214 id=214 data-nosnippet>214</a>    <span class="kw">let </span>magnitudes = magnitudes.map(Ints::to_array);
+<a href=#215 id=215 data-nosnippet>215</a>    <span class="kw">let </span>nearest = nearest.map(Ints::to_array);
+<a href=#216 id=216 data-nosnippet>216</a>
+<a href=#217 id=217 data-nosnippet>217</a>    <span class="comment">// Go backwards, and find the best score that everything from the current position on can have for each
+<a href=#218 id=218 data-nosnippet>218</a>    // context, as this is all that depends on what comes before it
+<a href=#219 id=219 data-nosnippet>219</a>    </span><span class="kw">let </span><span class="kw-2">mut </span>next = [<span class="number">0</span>; <span class="number">3</span>];
+<a href=#220 id=220 data-nosnippet>220</a>    <span class="kw">if </span>end &lt; <span class="number">16 </span>{
+<a href=#221 id=221 data-nosnippet>221</a>        next = [<span class="number">0</span>, <span class="number">1</span>, <span class="number">2</span>].map(|context| price(costs.has_next(kind, end, context, <span class="bool-val">false</span>)));
+<a href=#222 id=222 data-nosnippet>222</a>        <span class="comment">// There always has to be a level after a zero
+<a href=#223 id=223 data-nosnippet>223</a>        </span>next[<span class="number">0</span>] = NEVER;
+<a href=#224 id=224 data-nosnippet>224</a>    }
+<a href=#225 id=225 data-nosnippet>225</a>    <span class="kw">let </span><span class="kw-2">mut </span>choices = [[<span class="number">0</span>; <span class="number">3</span>]; <span class="number">16</span>];
+<a href=#226 id=226 data-nosnippet>226</a>    <span class="kw">for </span>position <span class="kw">in </span>(first..end).rev() {
+<a href=#227 id=227 data-nosnippet>227</a>        <span class="kw">let </span>index = ZIGZAG[position] <span class="kw">as </span>usize &amp; <span class="number">15</span>;
+<a href=#228 id=228 data-nosnippet>228</a>        <span class="kw">let </span>magnitude = magnitudes[index / <span class="number">8</span>][index % <span class="number">8</span>] <span class="kw">as </span>i32;
+<a href=#229 id=229 data-nosnippet>229</a>        <span class="kw">let </span>level = (nearest[index / <span class="number">8</span>][index % <span class="number">8</span>] <span class="kw">as </span>usize).min(MAX_LEVEL);
+<a href=#230 id=230 data-nosnippet>230</a>        <span class="kw">let </span>factor = quantizer.factors[(index &gt; <span class="number">0</span>) <span class="kw">as </span>usize] <span class="kw">as </span>i32;
+<a href=#231 id=231 data-nosnippet>231</a>        <span class="kw">let </span>get_score = |level: usize| {
+<a href=#232 id=232 data-nosnippet>232</a>            <span class="kw">let </span>value = level <span class="kw">as </span>i32 * factor;
+<a href=#233 id=233 data-nosnippet>233</a>            <span class="kw">let </span>change = value <span class="kw">as </span>Score * (value - <span class="number">2 </span>* magnitude) <span class="kw">as </span>Score;
+<a href=#234 id=234 data-nosnippet>234</a>            (change &lt;&lt; quantizer.shift) + next[level.min(<span class="number">2</span>)]
+<a href=#235 id=235 data-nosnippet>235</a>        };
+<a href=#236 id=236 data-nosnippet>236</a>        <span class="kw">let </span><span class="kw-2">mut </span>current = [<span class="number">0</span>; <span class="number">3</span>];
+<a href=#237 id=237 data-nosnippet>237</a>        <span class="kw">if </span>level == <span class="number">0 </span>{
+<a href=#238 id=238 data-nosnippet>238</a>            <span class="kw">for </span>(context, current) <span class="kw">in </span>current.iter_mut().enumerate() {
+<a href=#239 id=239 data-nosnippet>239</a>                <span class="kw-2">*</span>current = next[<span class="number">0</span>] + price(costs.levels(kind, position, context)[<span class="number">0</span>] <span class="kw">as </span>u32);
+<a href=#240 id=240 data-nosnippet>240</a>            }
+<a href=#241 id=241 data-nosnippet>241</a>        } <span class="kw">else </span>{
+<a href=#242 id=242 data-nosnippet>242</a>            <span class="kw">let </span>(upper, lower) = (get_score(level), get_score(level - <span class="number">1</span>));
+<a href=#243 id=243 data-nosnippet>243</a>            <span class="kw">for </span>(context, current) <span class="kw">in </span>current.iter_mut().enumerate() {
+<a href=#244 id=244 data-nosnippet>244</a>                <span class="kw">let </span>table = costs.levels(kind, position, context);
+<a href=#245 id=245 data-nosnippet>245</a>                <span class="kw">let </span>upper = upper + price(costs.level(table, level));
+<a href=#246 id=246 data-nosnippet>246</a>                <span class="kw">let </span>lower = lower + price(costs.level(table, level - <span class="number">1</span>));
+<a href=#247 id=247 data-nosnippet>247</a>                <span class="kw-2">*</span>current = upper.min(lower);
+<a href=#248 id=248 data-nosnippet>248</a>                choices[position][context] = (level - (lower &lt; upper) <span class="kw">as </span>usize) <span class="kw">as </span>u16;
+<a href=#249 id=249 data-nosnippet>249</a>            }
+<a href=#250 id=250 data-nosnippet>250</a>        }
+<a href=#251 id=251 data-nosnippet>251</a>        <span class="kw">for </span>context <span class="kw">in </span><span class="number">1</span>..<span class="number">3 </span>{
+<a href=#252 id=252 data-nosnippet>252</a>            <span class="kw">let </span>score = price(costs.has_next(kind, position, context, <span class="bool-val">false</span>));
+<a href=#253 id=253 data-nosnippet>253</a>            <span class="kw">if </span>score &lt; current[context] {
+<a href=#254 id=254 data-nosnippet>254</a>                current[context] = score;
+<a href=#255 id=255 data-nosnippet>255</a>                choices[position][context] = END;
+<a href=#256 id=256 data-nosnippet>256</a>            }
+<a href=#257 id=257 data-nosnippet>257</a>        }
+<a href=#258 id=258 data-nosnippet>258</a>        next = current;
+<a href=#259 id=259 data-nosnippet>259</a>    }
+<a href=#260 id=260 data-nosnippet>260</a>
+<a href=#261 id=261 data-nosnippet>261</a>    <span class="kw">let </span><span class="kw-2">mut </span>score = next[context];
+<a href=#262 id=262 data-nosnippet>262</a>    <span class="kw">if </span>context == <span class="number">0 </span>{
+<a href=#263 id=263 data-nosnippet>263</a>        score += price(costs.has_next(kind, first, <span class="number">0</span>, <span class="bool-val">true</span>));
+<a href=#264 id=264 data-nosnippet>264</a>    }
+<a href=#265 id=265 data-nosnippet>265</a>    <span class="kw">if </span>none &lt;= score {
+<a href=#266 id=266 data-nosnippet>266</a>        <span class="kw">return </span>(error + none, first);
+<a href=#267 id=267 data-nosnippet>267</a>    }
+<a href=#268 id=268 data-nosnippet>268</a>    <span class="kw">let </span><span class="kw-2">mut </span>context = context;
+<a href=#269 id=269 data-nosnippet>269</a>    <span class="kw">let </span><span class="kw-2">mut </span>position = first;
+<a href=#270 id=270 data-nosnippet>270</a>    <span class="kw">while </span>position &lt; end {
+<a href=#271 id=271 data-nosnippet>271</a>        <span class="kw">let </span>level = choices[position][context];
+<a href=#272 id=272 data-nosnippet>272</a>        <span class="kw">if </span>level == END {
+<a href=#273 id=273 data-nosnippet>273</a>            <span class="kw">break</span>;
+<a href=#274 id=274 data-nosnippet>274</a>        }
+<a href=#275 id=275 data-nosnippet>275</a>        <span class="kw">let </span>index = ZIGZAG[position] <span class="kw">as </span>usize &amp; <span class="number">15</span>;
+<a href=#276 id=276 data-nosnippet>276</a>        <span class="kw">let </span>is_negative = values[index] &lt; <span class="number">0</span>;
+<a href=#277 id=277 data-nosnippet>277</a>        levels[index] = <span class="kw">if </span>is_negative {
+<a href=#278 id=278 data-nosnippet>278</a>            -(level <span class="kw">as </span>i16)
+<a href=#279 id=279 data-nosnippet>279</a>        } <span class="kw">else </span>{
+<a href=#280 id=280 data-nosnippet>280</a>            level <span class="kw">as </span>i16
+<a href=#281 id=281 data-nosnippet>281</a>        };
+<a href=#282 id=282 data-nosnippet>282</a>        context = level.min(<span class="number">2</span>) <span class="kw">as </span>usize;
+<a href=#283 id=283 data-nosnippet>283</a>        position += <span class="number">1</span>;
+<a href=#284 id=284 data-nosnippet>284</a>    }
+<a href=#285 id=285 data-nosnippet>285</a>    (error + score, position)
+<a href=#286 id=286 data-nosnippet>286</a>}
+<a href=#287 id=287 data-nosnippet>287</a>
+<a href=#288 id=288 data-nosnippet>288</a><span class="doccomment">/// Returns the coefficients that levels result in.
+<a href=#289 id=289 data-nosnippet>289</a></span><span class="attr">#[inline(always)]
+<a href=#290 id=290 data-nosnippet>290</a></span><span class="kw">pub fn </span>dequantize(levels: <span class="kw-2">&amp;</span>Block, quantizer: <span class="kw-2">&amp;</span>Quantizer) -&gt; Block {
+<a href=#291 id=291 data-nosnippet>291</a>    <span class="kw">let </span>[first, rest] = Quantizer::spread(quantizer.factors);
+<a href=#292 id=292 data-nosnippet>292</a>    <span class="kw">let </span>(low, high) = levels.split_at(<span class="number">8</span>);
+<a href=#293 id=293 data-nosnippet>293</a>    <span class="kw">let </span>low = Ints::new(low.try_into().unwrap()).mul(first).to_array();
+<a href=#294 id=294 data-nosnippet>294</a>    <span class="kw">let </span>high = Ints::new(high.try_into().unwrap()).mul(rest).to_array();
+<a href=#295 id=295 data-nosnippet>295</a>    std::array::from_fn(|i| <span class="kw">if </span>i &lt; <span class="number">8 </span>{ low[i] } <span class="kw">else </span>{ high[i - <span class="number">8</span>] })
+<a href=#296 id=296 data-nosnippet>296</a>}
+</code></pre></div></section></main></body></html>

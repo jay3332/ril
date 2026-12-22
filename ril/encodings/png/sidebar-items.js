@@ -1,1 +1,1 @@
-window.SIDEBAR_ITEMS = {"enum":["AdaptiveFilterType","Compression","FilterType"],"struct":["ApngFrameIterator","PngDecoder","PngEncoder","PngEncoderOptions"]};
+window.SIDEBAR_ITEMS = {"enum":["Compression","FilterType"],"struct":["ApngFrameIterator","PngDecoder","PngEncoder","PngEncoderOptions"]};
