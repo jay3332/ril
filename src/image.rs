@@ -283,9 +283,8 @@ impl<P: Pixel> Image<P> {
     /// * `DecodingError`: The image could not be decoded, maybe it is corrupt.
     /// * `UnknownEncodingFormat`: Could not infer the encoding from the image. Try explicitly
     ///   specifying it.
-    ///
-    /// # Panics
-    /// * No decoder implementation for the given encoding format.
+    /// * `UnsupportedFormat`: No decoder is available for the format. Is its cargo feature
+    ///   enabled?
     ///
     /// # Example
     /// ```no_run
@@ -313,9 +312,8 @@ impl<P: Pixel> Image<P> {
     ///
     /// # Errors
     /// * `DecodingError`: The image could not be decoded, maybe it is corrupt.
-    ///
-    /// # Panics
-    /// * No decoder implementation for the given encoding format.
+    /// * `UnsupportedFormat`: No decoder is available for the format. Is its cargo feature
+    ///   enabled?
     ///
     /// # Examples
     /// ```no_run,ignore
@@ -339,9 +337,8 @@ impl<P: Pixel> Image<P> {
     /// * `DecodingError`: The image could not be decoded, maybe it is corrupt.
     /// * `UnknownEncodingFormat`: Could not infer the encoding from the image. Try explicitly
     ///   specifying it.
-    ///
-    /// # Panics
-    /// * No decoder implementation for the given encoding format.
+    /// * `UnsupportedFormat`: No decoder is available for the format. Is its cargo feature
+    ///   enabled?
     ///
     /// # Examples
     /// ```no_run,ignore
@@ -369,9 +366,8 @@ impl<P: Pixel> Image<P> {
     /// * `UnknownEncodingFormat`: Could not infer the encoding from the image. Try explicitly
     ///   specifying it.
     /// * `IoError`: The file could not be opened.
-    ///
-    /// # Panics
-    /// * No decoder implementation for the given encoding format.
+    /// * `UnsupportedFormat`: No decoder is available for the format. Is its cargo feature
+    ///   enabled?
     ///
     /// # Example
     /// ```no_run
@@ -402,9 +398,8 @@ impl<P: Pixel> Image<P> {
     ///
     /// # Errors
     /// * An error occured during encoding.
-    ///
-    /// # Panics
-    /// * No encoder implementation for the given encoding format.
+    /// * `UnsupportedFormat`: No encoder is available for the format. Is its cargo feature
+    ///   enabled?
     ///
     /// # Example
     /// ```no_run
@@ -425,9 +420,8 @@ impl<P: Pixel> Image<P> {
     ///
     /// # Errors
     /// * An error occured during encoding.
-    ///
-    /// # Panics
-    /// * No encoder implementation for the given encoding format.
+    /// * `UnsupportedFormat`: No encoder is available for the format. Is its cargo feature
+    ///   enabled?
     ///
     /// # Example
     /// ```no_run
@@ -455,9 +449,8 @@ impl<P: Pixel> Image<P> {
     /// # Errors
     /// * Could not infer encoding format.
     /// * An error occured during encoding.
-    ///
-    /// # Panics
-    /// * No encoder implementation for the given encoding format.
+    /// * `UnsupportedFormat`: No encoder is available for the format. Is its cargo feature
+    ///   enabled?
     ///
     /// # Example
     /// ```no_run
