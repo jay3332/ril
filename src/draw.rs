@@ -139,26 +139,9 @@ pub struct Line<F: IntoFill> {
     pub position: BorderPosition,
 }
 
-#[inline]
-unsafe fn _unsafe_default_fields<F: IntoFill>() -> Line<F> {
-    Line {
-        color: std::mem::zeroed::<F>().into_fill(),
-        mode: None,
-        thickness: 1,
-        start: (0, 0),
-        end: (0, 0),
-        antialiased: false,
-        rounded: false,
-        position: BorderPosition::Center,
-    }
-}
-
 impl<F: IntoFill + Default> Default for Line<F> {
     fn default() -> Self {
-        unsafe {
-            // SAFETY: unsafe field `color` is overwritten
-            _unsafe_default_fields().with_color(F::default())
-        }
+        Self::new((0, 0), (0, 0), F::default())
     }
 }
 
@@ -167,15 +150,23 @@ impl<F: IntoFill> Line<F> {
     /// Creates a new line.
     #[must_use]
     pub fn new(start: (u32, u32), end: (u32, u32), color: F) -> Self {
-        let mut this = Self {
-            color: color.into_fill(),
-            start,
-            end,
-            // SAFETY: unsafe field `color` is overwritten
-            ..unsafe { _unsafe_default_fields() }
-        };
+        let mut this = Self::from_fill(start, end, color.into_fill());
         this.update_bounding_box();
         this
+    }
+
+    /// Creates a line from an already resolved fill, keeping the bounding box of the fill as is.
+    pub(crate) const fn from_fill(start: (u32, u32), end: (u32, u32), color: F::Fill) -> Self {
+        Self {
+            color,
+            mode: None,
+            thickness: 1,
+            start,
+            end,
+            antialiased: false,
+            rounded: false,
+            position: BorderPosition::Center,
+        }
     }
 
     fn update_bounding_box(&mut self) {
@@ -192,12 +183,6 @@ impl<F: IntoFill> Line<F> {
     pub fn with_color(mut self, color: F) -> Self {
         self.color = color.into_fill();
         self.update_bounding_box();
-        self
-    }
-
-    #[allow(clippy::missing_const_for_fn)]
-    pub(crate) fn with_fill_color(mut self, color: F::Fill) -> Self {
-        self.color = color;
         self
     }
 
@@ -763,10 +748,7 @@ impl<F: IntoFill> Draw<F::Pixel> for Polygon<F> {
                         let &from = edge.get_unchecked(0);
                         let &to = edge.get_unchecked(1);
                         image.draw(
-                            // SAFETY: color is overridden
-                            &Line::new(from, to, std::mem::zeroed::<F>())
-                                .with_fill_color(fill.clone())
-                                .with_antialiased(true),
+                            &Line::<F>::from_fill(from, to, fill.clone()).with_antialiased(true),
                         );
                     }
                 }
