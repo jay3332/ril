@@ -11,6 +11,39 @@ pub mod webp;
 
 /// Represents an arbitrary color type. Note that this does not store the bit-depth or the type used
 /// to store the value of each channel, although it can specify the number of channels.
+/// Returns the pixels of an image as bytes, converting each one with `convert`.
+///
+/// The pixels of paletted images are only indices, so those are looked up in the palette first and
+/// `convert_color` is used instead.
+#[cfg(any(feature = "jpeg", feature = "webp"))]
+fn color_bytes<P: crate::Pixel, const N: usize>(
+    image: &crate::Image<P>,
+    convert: impl Fn(&P) -> [u8; N],
+    convert_color: impl Fn(&P::Color) -> [u8; N],
+) -> crate::Result<Vec<u8>> {
+    if !P::COLOR_TYPE.is_paletted() {
+        return Ok(image.data.iter().flat_map(convert).collect());
+    }
+
+    let palette = image
+        .palette()
+        .ok_or_else(|| crate::Error::EncodingError("paletted image has no palette".to_string()))?
+        .iter()
+        .map(convert_color)
+        .collect::<Vec<_>>();
+
+    let mut out = Vec::with_capacity(image.data.len() * N);
+    for pixel in &image.data {
+        let index = pixel.as_bytes().as_ref()[0] as usize;
+        out.extend_from_slice(
+            palette
+                .get(index)
+                .ok_or(crate::Error::InvalidPaletteIndex)?,
+        );
+    }
+    Ok(out)
+}
+
 #[derive(Copy, Clone, Debug, PartialEq, Eq, Hash)]
 pub enum ColorType {
     /// A single-channel pixel that holds one value, typically representing luminance. Typically
