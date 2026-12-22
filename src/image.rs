@@ -1327,8 +1327,8 @@ impl<P: Pixel> Image<P> {
     /// # Ok(())
     /// # }
     /// ```
-    pub fn draw(&mut self, entity: &impl Draw<P>) {
-        entity.draw(self);
+    pub fn draw(&mut self, entity: &(impl Draw<P> + ?Sized)) {
+        entity.draw(&mut self.as_view_mut());
     }
 
     /// Takes this image, draws the given object or shape onto it, and returns it.
@@ -1337,12 +1337,12 @@ impl<P: Pixel> Image<P> {
     /// # See Also
     /// * [`Self::draw`] for a version that operates in-place
     #[must_use]
-    pub fn with(mut self, entity: &impl Draw<P>) -> Self {
+    pub fn with(mut self, entity: &(impl Draw<P> + ?Sized)) -> Self {
         self.draw(entity);
         self
     }
 
-    /// Pastes the given image onto this image at the given x and y coordinates.
+    /// Pastes the given image, or a view of one, onto this image at the given x and y coordinates.
     /// This is a shorthand for using the [`Self::draw`] method with [`crate::Paste`].
     ///
     /// # Example
@@ -1356,8 +1356,11 @@ impl<P: Pixel> Image<P> {
     /// # Ok(())
     /// # }
     /// ```
-    pub fn paste(&mut self, x: u32, y: u32, image: &Self) {
-        self.draw(&crate::Paste::new(image).with_position(x, y));
+    pub fn paste<'a>(&mut self, x: u32, y: u32, image: impl Into<ImageView<'a, P>>)
+    where
+        P: 'a,
+    {
+        self.as_view_mut().paste(x, y, image);
     }
 
     /// Pastes the given image onto this image at the given x and y coordinates,
@@ -1382,8 +1385,16 @@ impl<P: Pixel> Image<P> {
     /// # Ok(())
     /// # }
     /// ```
-    pub fn paste_with_mask(&mut self, x: u32, y: u32, image: &Self, mask: &Image<BitPixel>) {
-        self.draw(&crate::Paste::new(image).with_position(x, y).with_mask(mask));
+    pub fn paste_with_mask<'a, 'b>(
+        &mut self,
+        x: u32,
+        y: u32,
+        image: impl Into<ImageView<'a, P>>,
+        mask: impl Into<ImageView<'b, BitPixel>>,
+    ) where
+        P: 'a,
+    {
+        self.as_view_mut().paste_with_mask(x, y, image, mask);
     }
 
     /// Masks the alpha values of this image with the luminance values of the given single-channel
@@ -1786,7 +1797,11 @@ impl<C: TrueColor> Image<Paletted8<C>> {
     /// # Errors
     /// * [`Error::ColorNotInPalette`]: `resolver` is [`PaletteResolver::Strict`] and drawing
     ///   produced a color that is not in the palette.
-    pub fn draw_colors(&mut self, resolver: PaletteResolver, entity: &impl Draw<C>) -> Result<()> {
+    pub fn draw_colors(
+        &mut self,
+        resolver: PaletteResolver,
+        entity: &(impl Draw<C> + ?Sized),
+    ) -> Result<()> {
         self.edit_colors(resolver, |image| image.draw(entity))
     }
 
