@@ -44,6 +44,33 @@ fn test_data_accessors() {
 }
 
 #[test]
+fn test_untrusted_input_never_panics() {
+    for bytes in [
+        b"".as_slice(),
+        b"BM",
+        b"BM0000000000",
+        b"II*\0",
+        b"II*\0\0\0\0\0\0\0\0\0",
+        b"GIF",
+        b"GIF89a",
+        b"\xFF\xD8\xFF",
+        b"\x89PNG\r\n\x1A\n",
+        b"RIFF\0\0\0\0WEBP",
+    ] {
+        assert!(Image::<Rgb>::from_bytes_inferred(bytes).is_err());
+        assert!(Image::<Rgb>::from_read_inferred(bytes).is_err());
+        assert!(ImageSequence::<Rgb>::from_bytes_inferred(bytes)
+            .and_then(|frames| frames.into_sequence())
+            .is_err());
+    }
+
+    assert!(matches!(
+        Image::<Rgb>::from_bytes_inferred(b"BM0000000000"),
+        Err(Error::UnsupportedFormat(ImageFormat::Bmp))
+    ));
+}
+
+#[test]
 fn test_from_read_inferred_handles_short_reads() -> ril::Result<()> {
     /// Yields a single byte per read, like a slow socket could.
     struct Trickle<'a>(&'a [u8]);
