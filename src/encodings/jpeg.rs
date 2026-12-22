@@ -1,4 +1,5 @@
 use super::{color_bytes, dimension_to_u16, ColorType};
+use crate::pixel::pixels_from_bytes;
 use crate::{
     encode::{self, Decoder, Encoder},
     Error, Image, ImageFormat, Pixel, Result, SingleFrameIterator,
@@ -173,37 +174,32 @@ impl<P: Pixel, R: Read> Decoder<P, R> for JpegDecoder<P, R> {
         };
         let perform_conversion = info.pixel_format == jpeg_decoder::PixelFormat::CMYK32;
 
-        let data = data
-            .as_slice()
-            .chunks_exact(info.pixel_format.pixel_bytes())
-            .map(|chunk| {
-                if bit_depth == 16 {
-                    // The decoder yields native-endian samples, but raw parts are big-endian
-                    let sample = u16::from_ne_bytes([chunk[0], chunk[1]]).to_be_bytes();
-                    return P::from_raw_parts(ColorType::Luma, bit_depth, &sample);
-                }
-                if color_type == ColorType::Luma {
-                    return P::from_raw_parts(ColorType::Luma, bit_depth, chunk);
-                }
+        let pixel_size = info.pixel_format.pixel_bytes();
+        let data = if perform_conversion || bit_depth == 16 {
+            data.chunks_exact(pixel_size)
+                .map(|chunk| {
+                    if bit_depth == 16 {
+                        // The decoder yields native-endian samples, but raw parts are big-endian
+                        let sample = u16::from_ne_bytes([chunk[0], chunk[1]]).to_be_bytes();
+                        return P::from_raw_parts(color_type, bit_depth, &sample);
+                    }
 
-                let chunk = &if perform_conversion {
                     let c = chunk[0] as f32 / 255.0;
                     let y = chunk[1] as f32 / 255.0;
                     let m = chunk[2] as f32 / 255.0;
                     let k = chunk[3] as f32 / 255.0;
 
-                    [
+                    let rgb = [
                         (255.0 * (1.0 - c) * (1.0 - k)).round() as u8,
                         (255.0 * (1.0 - y) * (1.0 - k)).round() as u8,
                         (255.0 * (1.0 - m) * (1.0 - k)).round() as u8,
-                    ]
-                } else {
-                    [chunk[0], chunk[1], chunk[2]]
-                };
-
-                P::from_raw_parts(color_type, bit_depth, chunk)
-            })
-            .collect::<Result<Vec<_>>>()?;
+                    ];
+                    P::from_raw_parts(color_type, bit_depth, &rgb)
+                })
+                .collect::<Result<Vec<_>>>()?
+        } else {
+            pixels_from_bytes(color_type, bit_depth, pixel_size, &data)?
+        };
 
         Image::from_decoded(
             info.width as u32,
