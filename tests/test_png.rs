@@ -229,3 +229,14 @@ fn test_png_decode_into_paletted_requires_a_palette() {
 
     assert!(matches!(result, Err(ril::Error::UnsupportedColorType)));
 }
+
+#[test]
+fn test_png_bit_pixel_round_trip() -> ril::Result<()> {
+    let image = Image::from_fn(11, 3, |x, y| BitPixel::new((x + y) % 3 == 0));
+    let mut bytes = Vec::new();
+    image.encode(ImageFormat::Png, &mut bytes)?;
+
+    let decoded = Image::<BitPixel>::from_bytes(ImageFormat::Png, bytes)?;
+    assert_eq!(decoded.data(), image.data());
+    Ok(())
+}
