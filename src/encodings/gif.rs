@@ -302,8 +302,12 @@ impl<P: Pixel, R: Read> FrameIterator<P> for GifFrameIterator<P, R> {
     }
 
     fn loop_count(&self) -> LoopCount {
-        // TODO: Currently the decoder does not provide us with this info
-        LoopCount::Infinite
+        match self.decoder.repeat() {
+            gif::Repeat::Infinite => LoopCount::Infinite,
+            // Without a loop extension, the animation is only played once
+            gif::Repeat::Finite(0) => LoopCount::Exactly(1),
+            gif::Repeat::Finite(n) => LoopCount::Exactly(u32::from(n)),
+        }
     }
 }
 
