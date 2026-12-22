@@ -129,20 +129,6 @@ impl<P: Pixel> Image<P> {
         }
     }
 
-    /// Creates an image with the same dimensions and metadata as this one, except for its palette.
-    pub(crate) fn with_new_data<T: Pixel>(&self, data: Vec<T>) -> Image<T> {
-        assert_eq!(self.data.len(), data.len(), "malformed data");
-
-        Image {
-            width: self.width,
-            height: self.height,
-            data,
-            format: self.format,
-            overlay: self.overlay,
-            palette: None,
-        }
-    }
-
     /// Creates an image from decoded data, which comes from untrusted input and so is validated
     /// here rather than asserted.
     #[allow(dead_code)] // only used by decoders, which are all behind cargo features
@@ -1070,23 +1056,24 @@ impl<P: Pixel> Image<P> {
     }
 
     /// Applies the given [`Filter`] to this image in place.
-    pub fn apply_filter(&mut self, filter: &impl Filter<Input = P, Output = P>) {
-        self.set_data(filter.apply_image(self).data);
+    ///
+    /// # Panics
+    /// * The filter does not preserve the dimensions of the image.
+    ///
+    /// # See Also
+    /// * [`ImageViewMut::apply_filter`] for only filtering a part of an image
+    pub fn apply_filter(&mut self, filter: &impl Filter<P, Output = P>) {
+        self.data = self.as_view().filtered(filter).data;
     }
 
-    /// Applies the given [`Filter`] to this image, returning a new image.
+    /// Applies the given [`Filter`] to this image, returning a new image. See
+    /// [`filter`][crate::filter] for all available filters.
     ///
     /// # Panics
     /// * The filter does not preserve the dimensions of the image.
     #[must_use]
-    pub fn filtered<T: Pixel>(self, filter: &impl Filter<Input = P, Output = T>) -> Image<T> {
-        let filtered = filter.apply_image(&self);
-        assert_eq!(
-            self.dimensions(),
-            filtered.dimensions(),
-            "filters must preserve the dimensions of the image"
-        );
-        filtered
+    pub fn filtered<F: Filter<P>>(&self, filter: &F) -> Image<F::Output> {
+        self.as_view().filtered(filter)
     }
 
     /// Crops this image in place to the given bounding box.

@@ -31,8 +31,8 @@
 //! ```
 
 use crate::{
-    draw::Draw, pixel::Alpha, BitPixel, Frame, Image, ImageFormat, Luma, OverlayMode, Paletted,
-    Paletted8, Paste, Pixel, Result, TrueColor,
+    draw::Draw, filter::Filter, pixel::Alpha, BitPixel, Frame, Image, ImageFormat, Luma,
+    OverlayMode, Paletted, Paletted8, Paste, Pixel, Result, TrueColor,
 };
 use std::{
     borrow::Cow,
@@ -289,6 +289,24 @@ impl<'img, P: Pixel> ImageView<'img, P> {
             overlay: self.overlay,
             palette: None,
         }
+    }
+
+    /// Applies the given [`Filter`] to this view, returning a new image.
+    ///
+    /// Filters treat the edges of the view as if they were the edges of the image, they never use the
+    /// pixels around it.
+    ///
+    /// # Panics
+    /// * The filter does not preserve the dimensions of the view.
+    #[must_use]
+    pub fn filtered<F: Filter<P>>(&self, filter: &F) -> Image<F::Output> {
+        let filtered = filter.apply_image(*self);
+        assert_eq!(
+            self.dimensions(),
+            filtered.dimensions(),
+            "filters must preserve the dimensions of the image"
+        );
+        filtered
     }
 
     /// Resizes this view to the given dimensions using the given resizing algorithm, returning a new
@@ -790,6 +808,34 @@ impl<'img, P: Pixel> ImageViewMut<'img, P> {
             for (pixel, mask) in row.iter_mut().zip(mask) {
                 *pixel = pixel.with_alpha(mask.value());
             }
+        }
+    }
+
+    /// Applies the given [`Filter`] to this view in place.
+    ///
+    /// Filters treat the edges of the view as if they were the edges of the image, they never use the
+    /// pixels around it.
+    ///
+    /// # Panics
+    /// * The filter does not preserve the dimensions of the view.
+    ///
+    /// # Example
+    /// ```no_run
+    /// # use ril::prelude::*;
+    /// # fn main() -> ril::Result<()> {
+    /// let mut image = Image::<Rgb>::open("sample.png")?;
+    ///
+    /// // Only sharpen a part of the image
+    /// image
+    ///     .view_mut(64, 64, 128, 128)
+    ///     .apply_filter(&Convolution::sharpen(1.0));
+    /// # Ok(())
+    /// # }
+    /// ```
+    pub fn apply_filter(&mut self, filter: &impl Filter<P, Output = P>) {
+        let filtered = self.as_view().filtered(filter);
+        for (row, filtered) in self.rows_mut().zip(filtered.rows()) {
+            row.copy_from_slice(filtered);
         }
     }
 
