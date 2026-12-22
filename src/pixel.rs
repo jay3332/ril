@@ -1693,6 +1693,9 @@ where
 {
     let index = index.into();
     if P::COLOR_TYPE.is_paletted() {
+        if index >= palette.len() {
+            return Err(InvalidPaletteIndex);
+        }
         Ok(P::from_bytes(&[index as u8]))
     } else {
         P::from_arbitrary_palette(palette, index)
@@ -1839,11 +1842,16 @@ impl<C: TrueColor> Pixel for Paletted8<C> {
     }
 
     fn from_raw_parts_paletted<P: Pixel>(
-        _color_type: ColorType,
+        color_type: ColorType,
         _bit_depth: u8,
         data: &[u8],
         _palette: Option<&[P]>,
     ) -> Result<Self> {
+        // Anything else is a color, which cannot be interpreted as an index
+        if !color_type.is_paletted() {
+            return Err(UnsupportedColorType);
+        }
+        propagate_data!(data, 1);
         Ok(Self::new(data[0]))
     }
 

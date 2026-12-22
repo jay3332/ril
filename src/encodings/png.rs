@@ -2,7 +2,7 @@ use super::ColorType;
 use crate::{
     encode::{self, Decoder, Encoder, FrameIterator},
     pixel::assume_pixel_from_palette,
-    DisposalMethod, Dynamic, Frame, Image, ImageFormat, LoopCount, Pixel, Rgb, Rgba,
+    DisposalMethod, Dynamic, Error, Frame, Image, ImageFormat, LoopCount, Pixel, Rgb, Rgba,
 };
 
 pub use png::{AdaptiveFilterType, Compression, FilterType};
@@ -264,16 +264,19 @@ fn read_data<P: Pixel>(
     // The buffer is sized for the whole canvas, but this frame could be smaller
     let samples = unpack_samples(&buffer[..output.buffer_size()], output);
     let chunks = samples.chunks_exact(info.bytes_per_pixel());
+    // True color images can suggest a palette, but their samples are not indices
+    let lookup = palette.as_deref().filter(|_| color_type.is_paletted());
     let data = if P::COLOR_TYPE.is_paletted() {
-        let palette = palette.as_deref().expect("no palette for paletted image?");
+        let palette = match palette.as_deref() {
+            Some(palette) if color_type.is_paletted() => palette,
+            _ => return Err(Error::UnsupportedColorType),
+        };
         chunks
             .map(|idx| assume_pixel_from_palette(palette, idx[0]))
             .collect::<crate::Result<Vec<_>>>()?
     } else {
         chunks
-            .map(|chunk| {
-                P::from_raw_parts_paletted(color_type, bit_depth, chunk, palette.as_deref())
-            })
+            .map(|chunk| P::from_raw_parts_paletted(color_type, bit_depth, chunk, lookup))
             .collect::<crate::Result<Vec<_>>>()?
     };
 
