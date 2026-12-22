@@ -74,7 +74,7 @@ Additionally, we also plan to support the following pixel formats:
 have actual support 16-bit pixel formats in the future.
 
 ## Requirements
-MSRV (Minimum Supported Rust Version) is v1.75.0.
+MSRV (Minimum Supported Rust Version) is v1.83.0.
 
 ## Installation
 Add the following to your `Cargo.toml` dependencies:
