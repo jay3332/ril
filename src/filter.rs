@@ -411,24 +411,37 @@ macro_rules! impl_convolution_apply_pixel {
         let (x, y) = ($x, $y);
 
         let (center_y, center_x) = $center;
+        let (max_x, max_y) = (image.width() as usize - 1, image.height() as usize - 1);
         let mut output = Vector::zero();
 
         for i in 0..$h {
             for j in 0..$w {
                 let kernel_value = $self.weight(i, j);
-                let neighbor_x = x.saturating_sub(center_x as u32).saturating_add(j as u32);
-                let neighbor_y = y.saturating_sub(center_y as u32).saturating_add(i as u32);
+                // Extend the edges of the image outwards for neighbors that are out of bounds, so
+                // that every pixel is affected by all of the weights in the kernel.
+                let neighbor_x = (x as usize + j).saturating_sub(center_x).min(max_x) as u32;
+                let neighbor_y = (y as usize + i).saturating_sub(center_y).min(max_y) as u32;
 
-                if let Some(neighbor_pixel) = image.get_pixel(neighbor_x, neighbor_y) {
-                    output += neighbor_pixel.into_vector().map(AsPrimitive::as_) * kernel_value;
-                }
+                let neighbor_pixel = image.pixel(neighbor_x, neighbor_y);
+                output += neighbor_pixel.into_vector().map(AsPrimitive::as_) * kernel_value;
             }
         }
 
         Self::Output::from_vector(output.map(|e| {
             let min = <O::Element as Bounded>::min_value().as_();
             let max = <O::Element as Bounded>::max_value().as_();
-            num_traits::clamp(e, min, max).as_()
+            let e = num_traits::clamp(e, min, max);
+
+            // Converting to an integer truncates, so round to nearest. This has no effect if the
+            // kernel itself is made up of integers.
+            let truncated: O::Element = e.as_();
+            let floor: E = truncated.as_();
+            let fract = e - floor;
+            if fract + fract >= E::one() {
+                (floor + E::one()).as_()
+            } else {
+                truncated
+            }
         }))
     }};
 }
@@ -506,11 +519,11 @@ where
         }
     }
 
-    /// The dimensions of the kernel matrix.
+    /// The dimensions of the kernel matrix, as `(height, width)`.
     #[must_use]
     pub fn dimensions(&self) -> (usize, usize) {
         let height = self.kernel.len() / self.width;
-        (self.width, height)
+        (height, self.width)
     }
 
     /// Returns the center indices of the kernel, corresponding to the pixel being processed.
@@ -580,7 +593,7 @@ where
     ) -> Self::Output {
         impl_convolution_apply_pixel! {
             self, image, x, y;
-            self.center(), self.width, self.dimensions().1
+            self.center(), self.width, self.dimensions().0
         }
     }
 }
