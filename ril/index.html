@@ -1,18 +1,18 @@
-<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1.0"><meta name="generator" content="rustdoc"><meta name="description" content="The Rust Imaging Library. A performant and high-level image processing crate for Rust."><title>ril - Rust</title><script>if(window.location.protocol!=="file:")document.head.insertAdjacentHTML("beforeend","SourceSerif4-Regular-6b053e98.ttf.woff2,FiraSans-Italic-81dc35de.woff2,FiraSans-Regular-0fe48ade.woff2,FiraSans-MediumItalic-ccf7e434.woff2,FiraSans-Medium-e1aa3f0a.woff2,SourceCodePro-Regular-8badfe75.ttf.woff2,SourceCodePro-Semibold-aa29a496.ttf.woff2".split(",").map(f=>`<link rel="preload" as="font" type="font/woff2"href="../static.files/${f}">`).join(""))</script><link rel="stylesheet" href="../static.files/normalize-9960930a.css"><link rel="stylesheet" href="../static.files/rustdoc-203241e4.css"><meta name="rustdoc-vars" data-root-path="../" data-static-root-path="../static.files/" data-current-crate="ril" data-themes="" data-resource-suffix="" data-rustdoc-version="1.100.1 (20ddd0171 2026-11-25)" data-channel="1.100.1" data-search-js="search-b167f383.js" data-stringdex-js="stringdex-b5109af9.js" data-settings-js="settings-170eb4bf.js" ><script src="../static.files/storage-41dd4d93.js"></script><script defer src="../crates.js"></script><script defer src="../static.files/main-1814ead3.js"></script><noscript><link rel="stylesheet" href="../static.files/noscript-9f56287d.css"></noscript><link rel="alternate icon" type="image/png" href="../static.files/favicon-32x32-eab170b8.png"><link rel="icon" type="image/svg+xml" href="../static.files/favicon-044be391.svg"></head><body class="rustdoc mod crate"><a class="skip-main-content" href="#main-content">Skip to main content</a><!--[if lte IE 11]><div class="warning">This old browser is unsupported and will most likely display funky things.</div><![endif]--><rustdoc-topbar><h2><a href="#">Crate ril</a></h2></rustdoc-topbar><nav class="sidebar"><div class="sidebar-crate"><h2><a href="../ril/index.html">ril</a><span class="version">0.11.0</span></h2></div><div class="sidebar-elems"><ul class="block"><li><a id="all-types" href="all.html">All Items</a></li></ul><section id="rustdoc-toc"><h3><a href="#">Sections</a></h3><ul class="block top-toc"><li><a href="#installation" title="Installation">Installation</a><ul><li><a href="#installing-from-github" title="Installing from GitHub">Installing from GitHub</a></li><li><a href="#using-cargo-add" title="Using `cargo add`">Using <code>cargo add</code></a></li><li><a href="#cargo-features" title="Cargo Features">Cargo Features</a></li></ul></li><li><a href="#getting-started" title="Getting Started">Getting Started</a></li><li><a href="#brief-guide" title="Brief Guide">Brief Guide</a><ul><li><a href="#opening-an-image" title="Opening an image">Opening an image</a></li><li><a href="#creating-your-own-image" title="Creating your own image">Creating your own image</a></li><li><a href="#encoding-and-saving-images" title="Encoding and saving images">Encoding and saving images</a></li><li><a href="#manipulating-images" title="Manipulating images">Manipulating images</a></li></ul></li></ul><h3><a href="#modules">Crate Items</a></h3><ul class="block"><li><a href="#modules" title="Modules">Modules</a></li><li><a href="#structs" title="Structs">Structs</a></li><li><a href="#enums" title="Enums">Enums</a></li><li><a href="#traits" title="Traits">Traits</a></li><li><a href="#types" title="Type Aliases">Type Aliases</a></li></ul></section><div id="rustdoc-modnav"></div></div></nav><div class="sidebar-resizer" title="Drag to resize sidebar"></div><main><div class="width-limiter"><section id="main-content" class="content" tabindex="-1"><div class="main-heading"><h1>Crate <span>ril</span>&nbsp;<button id="copy-path" title="Copy item path to clipboard">Copy item path</button></h1><rustdoc-toolbar></rustdoc-toolbar><span class="sub-heading"><a class="src" href="../src/ril/lib.rs.html#1-362">Source</a> </span></div><details class="toggle top-doc" open><summary class="hideme"><span>Expand description</span></summary><div class="docblock"><p>The Rust Imaging Library. A performant and high-level image processing crate for Rust.</p>
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1.0"><meta name="generator" content="rustdoc"><meta name="description" content="The Rust Imaging Library. A performant and high-level image processing crate for Rust."><title>ril - Rust</title><script>if(window.location.protocol!=="file:")document.head.insertAdjacentHTML("beforeend","SourceSerif4-Regular-6b053e98.ttf.woff2,FiraSans-Italic-81dc35de.woff2,FiraSans-Regular-0fe48ade.woff2,FiraSans-MediumItalic-ccf7e434.woff2,FiraSans-Medium-e1aa3f0a.woff2,SourceCodePro-Regular-8badfe75.ttf.woff2,SourceCodePro-Semibold-aa29a496.ttf.woff2".split(",").map(f=>`<link rel="preload" as="font" type="font/woff2"href="../static.files/${f}">`).join(""))</script><link rel="stylesheet" href="../static.files/normalize-9960930a.css"><link rel="stylesheet" href="../static.files/rustdoc-203241e4.css"><meta name="rustdoc-vars" data-root-path="../" data-static-root-path="../static.files/" data-current-crate="ril" data-themes="" data-resource-suffix="" data-rustdoc-version="1.100.1 (20ddd0171 2026-11-25)" data-channel="1.100.1" data-search-js="search-b167f383.js" data-stringdex-js="stringdex-b5109af9.js" data-settings-js="settings-170eb4bf.js" ><script src="../static.files/storage-41dd4d93.js"></script><script defer src="../crates.js"></script><script defer src="../static.files/main-1814ead3.js"></script><noscript><link rel="stylesheet" href="../static.files/noscript-9f56287d.css"></noscript><link rel="alternate icon" type="image/png" href="../static.files/favicon-32x32-eab170b8.png"><link rel="icon" type="image/svg+xml" href="../static.files/favicon-044be391.svg"></head><body class="rustdoc mod crate"><a class="skip-main-content" href="#main-content">Skip to main content</a><!--[if lte IE 11]><div class="warning">This old browser is unsupported and will most likely display funky things.</div><![endif]--><rustdoc-topbar><h2><a href="#">Crate ril</a></h2></rustdoc-topbar><nav class="sidebar"><div class="sidebar-crate"><h2><a href="../ril/index.html">ril</a><span class="version">0.11.0</span></h2></div><div class="sidebar-elems"><ul class="block"><li><a id="all-types" href="all.html">All Items</a></li></ul><section id="rustdoc-toc"><h3><a href="#">Sections</a></h3><ul class="block top-toc"><li><a href="#installation" title="Installation">Installation</a><ul><li><a href="#installing-from-github" title="Installing from GitHub">Installing from GitHub</a></li><li><a href="#using-cargo-add" title="Using `cargo add`">Using <code>cargo add</code></a></li><li><a href="#cargo-features" title="Cargo Features">Cargo Features</a></li></ul></li><li><a href="#getting-started" title="Getting Started">Getting Started</a></li><li><a href="#brief-guide" title="Brief Guide">Brief Guide</a><ul><li><a href="#opening-an-image" title="Opening an image">Opening an image</a></li><li><a href="#creating-your-own-image" title="Creating your own image">Creating your own image</a></li><li><a href="#encoding-and-saving-images" title="Encoding and saving images">Encoding and saving images</a></li><li><a href="#manipulating-images" title="Manipulating images">Manipulating images</a></li><li><a href="#drawing-on-images" title="Drawing on images">Drawing on images</a></li><li><a href="#using-a-part-of-an-image" title="Using a part of an image">Using a part of an image</a></li><li><a href="#filters" title="Filters">Filters</a></li><li><a href="#paletted-images" title="Paletted images">Paletted images</a></li><li><a href="#animated-images" title="Animated images">Animated images</a></li></ul></li></ul><h3><a href="#modules">Crate Items</a></h3><ul class="block"><li><a href="#modules" title="Modules">Modules</a></li><li><a href="#structs" title="Structs">Structs</a></li><li><a href="#enums" title="Enums">Enums</a></li><li><a href="#traits" title="Traits">Traits</a></li><li><a href="#types" title="Type Aliases">Type Aliases</a></li></ul></section><div id="rustdoc-modnav"></div></div></nav><div class="sidebar-resizer" title="Drag to resize sidebar"></div><main><div class="width-limiter"><section id="main-content" class="content" tabindex="-1"><div class="main-heading"><h1>Crate <span>ril</span>&nbsp;<button id="copy-path" title="Copy item path to clipboard">Copy item path</button></h1><rustdoc-toolbar></rustdoc-toolbar><span class="sub-heading"><a class="src" href="../src/ril/lib.rs.html#1-620">Source</a> </span></div><details class="toggle top-doc" open><summary class="hideme"><span>Expand description</span></summary><div class="docblock"><p>The Rust Imaging Library. A performant and high-level image processing crate for Rust.</p>
 <p>See benchmarks and more by viewing the <a href="https://github.com/jay3332/ril#ril">README</a>. It should
 also be noted that the README is updated more frequently than the documentation.</p>
 <p>Similarly, you can see the changelog <a href="https://github.com/jay3332/ril/blob/main/CHANGELOG.md">here</a>.</p>
 <h2 id="installation"><a class="doc-anchor" href="#installation">§</a>Installation</h2>
-<p>The MSRV (Minimum Supported Rust Version) of this crate is <strong>v1.61.0</strong>.</p>
+<p>The MSRV (Minimum Supported Rust Version) of this crate is <strong>v1.83.0</strong>.</p>
 <p>Add the following to your <code>Cargo.toml</code> dependencies:</p>
-<div class="example-wrap"><pre class="language-toml"><code>ril = { version = &quot;0&quot;, features = [&quot;all&quot;] ]</code></pre></div><h3 id="installing-from-github"><a class="doc-anchor" href="#installing-from-github">§</a>Installing from GitHub</h3>
+<div class="example-wrap"><pre class="language-toml"><code>ril = { version = &quot;0&quot;, features = [&quot;all&quot;] }</code></pre></div><h3 id="installing-from-github"><a class="doc-anchor" href="#installing-from-github">§</a>Installing from GitHub</h3>
 <p>You can also use the unstable but latest version by installing from GitHub:</p>
 <div class="example-wrap"><pre class="language-toml"><code>ril = { git = &quot;https://github.com/jay3332/ril&quot;, branch = &quot;main&quot;, features = [&quot;all&quot;] }</code></pre></div><h3 id="using-cargo-add"><a class="doc-anchor" href="#using-cargo-add">§</a>Using <code>cargo add</code></h3>
-<p>If you have cargo &gt;= 1.62.0, you can use <code>cargo add ril --features=all</code>.</p>
+<p>You can also run <code>cargo add ril --features=all</code>.</p>
 <h3 id="cargo-features"><a class="doc-anchor" href="#cargo-features">§</a>Cargo Features</h3>
 <p>RIL currently depends on a few dependencies for certain features - especially for various image encodings.
-By default RIL comes with no encoding dependencies but with the <code>text</code> and <code>resize</code> dependencies, which give you text
-and resizing capabilities respectively.</p>
+By default RIL comes with no encoding dependencies, but with the <code>text</code>, <code>resize</code>, <code>quantize</code>, and <code>gradient</code> features,
+which are described below.</p>
 <p>You can use the <code>all</code> feature to enable all features, including encoding features. This enables the widest range of
 image format support, but adds a lot of dependencies you may not need.</p>
 <p>For every image encoding that requires a dependency, a corresponding feature can be enabled for it:</p>
@@ -59,12 +59,14 @@ which you can use in any function that leverages ril, such as the <code>main</co
 
 <div class="example-wrap"><pre class="rust rust-example-rendered"><code><span class="kw">let </span>image = Image::&lt;Rgb&gt;::open(<span class="string">"my_image.png"</span>)<span class="question-mark">?</span>;</code></pre></div>
 <p>The sole argument can be anything that implements <a href="https://doc.rust-lang.org/1.100.1/core/convert/trait.AsRef.html" title="trait core::convert::AsRef"><code>AsRef&lt;Path&gt;</code></a>, such as
-a string or a file.</p>
+a string or a <a href="https://doc.rust-lang.org/1.100.1/std/path/struct.Path.html" title="struct std::path::Path"><code>Path</code></a>.</p>
 <p>You might have also noticed that <a href="struct.Image.html" title="struct ril::Image"><code>Image</code></a> is generic with one type parameter,
 which can be anything that implements <a href="trait.Pixel.html" title="trait ril::Pixel"><code>Pixel</code></a>. It represents what type of pixel
 this image has - in this case, the image has RGB pixels.</p>
 <p>Common pixel formats are <a href="struct.Rgb.html" title="struct ril::Rgb"><code>Rgb</code></a> (colored) and <a href="struct.Rgba.html" title="struct ril::Rgba"><code>Rgba</code></a> (colored with transparency),
 which are found in the prelude. There are also grayscale counterparts, such as <a href="struct.Luma.html" title="struct ril::Luma"><code>Luma</code></a>.</p>
+<p>The file can store its pixels in any format, they are converted to the pixel type of the image. If
+the image is already open, use <a href="struct.Image.html#method.convert" title="method ril::Image::convert"><code>convert</code></a> to turn it into another pixel type.</p>
 <h4 id="reading-from-a-byte-stream"><a class="doc-anchor" href="#reading-from-a-byte-stream">§</a>Reading from a byte stream</h4>
 <p>You can also read from raw bytes using <a href="struct.Image.html#method.from_bytes" title="associated function ril::Image::from_bytes"><code>from_bytes</code></a>:</p>
 
@@ -131,7 +133,7 @@ two methods which you can use:</p>
 </ul>
 <p>A common pattern you’ll see in this crate is that many methods have an in-place method and a
 not-in-place counterpart, in which the former can be useful for method chaining. One usually does
-not have any memory or performance benefits than the other.</p>
+not have any memory or performance benefits over the other.</p>
 <p>Anyhow, here’s how you’d invert an image:</p>
 
 <div class="example-wrap"><pre class="rust rust-example-rendered"><code><span class="kw">let </span><span class="kw-2">mut </span>image = Image::new(<span class="number">256</span>, <span class="number">256</span>, Rgb::new(<span class="number">255</span>, <span class="number">0</span>, <span class="number">0</span>));
@@ -146,8 +148,181 @@ output image.</p>
 <p>Seems to be a bit cleaner than the first way, but it really just comes down to preference…
 and whether or not you have ownership of the image object; you likely want to stay away from
 cloning images for no benefit as it is a very expensive operation.</p>
-<p>TODO: finish guide</p>
-</div></details><h2 id="modules" class="section-header">Modules<a href="#modules" class="anchor">§</a></h2><dl class="item-table"><dt><a class="mod" href="colors/index.html" title="mod ril::colors">colors</a></dt><dd>RGB color constants, which includes all preset colors specified in X11/CSS3.</dd><dt><a class="mod" href="draw/index.html" title="mod ril::draw">draw</a></dt><dd>Encloses most drawing implementations and drawable objects.</dd><dt><a class="mod" href="encode/index.html" title="mod ril::encode">encode</a></dt><dd>Houses Encoder, Decoder, and frame iterator traits.</dd><dt><a class="mod" href="encodings/index.html" title="mod ril::encodings">encodings</a></dt><dd>Contains encoder and decoder implementations for various image formats.</dd><dt><a class="mod" href="error/index.html" title="mod ril::error">error</a></dt><dd>Common error types.</dd><dt><a class="mod" href="fill/index.html" title="mod ril::fill">fill</a></dt><dd>Includes the <a href="trait.Fill.html" title="trait ril::Fill"><code>Fill</code></a> and <a href="trait.IntoFill.html" title="trait ril::IntoFill"><code>IntoFill</code></a> traits and primitive fill types such as <a href="fill/struct.SolidFill.html" title="struct ril::fill::SolidFill"><code>SolidFill</code></a>.</dd><dt><a class="mod" href="filter/index.html" title="mod ril::filter">filter</a></dt><dd>Filters that can be applied on images.</dd><dt><a class="mod" href="gradient/index.html" title="mod ril::gradient">gradient</a></dt><dd>Handles rendering and logic of gradients.</dd><dt><a class="mod" href="palette/index.html" title="mod ril::palette">palette</a></dt><dd>Palette resolution policies and reverse color lookup.</dd><dt><a class="mod" href="pixel/index.html" title="mod ril::pixel">pixel</a></dt><dd>Encloses pixel-related traits and pixel type implementations.</dd><dt><a class="mod" href="prelude/index.html" title="mod ril::prelude">prelude</a></dt><dd>The crate prelude exports. Importing this with a wildcard will import most items from RIL that
+<p>If the image has an alpha channel, it is left as it is. Otherwise, inverting an opaque image would
+make it entirely transparent.</p>
+<h4 id="changing-colors"><a class="doc-anchor" href="#changing-colors">§</a>Changing colors</h4>
+<p>There are more methods which change the color of every pixel, all of which have a counterpart that
+returns the image instead:</p>
+<ul>
+<li><a href="struct.Image.html#method.brighten" title="method ril::Image::brighten"><code>brighten</code></a> and <a href="struct.Image.html#method.darken" title="method ril::Image::darken"><code>darken</code></a></li>
+<li><a href="struct.Image.html#method.hue_rotate" title="method ril::Image::hue_rotate"><code>hue_rotate</code></a></li>
+<li><a href="struct.Image.html#method.map_colors" title="method ril::Image::map_colors"><code>map_colors</code></a>, which takes any function that maps a color to another one</li>
+</ul>
+<p>For everything else, you can access individual pixels:</p>
+
+<div class="example-wrap"><pre class="rust rust-example-rendered"><code><span class="kw">let </span><span class="kw-2">mut </span>image = Image::new(<span class="number">256</span>, <span class="number">256</span>, Rgb::black());
+
+image.set_pixel(<span class="number">1</span>, <span class="number">2</span>, Rgb::new(<span class="number">255</span>, <span class="number">0</span>, <span class="number">0</span>));
+<span class="macro">assert_eq!</span>(image.pixel(<span class="number">1</span>, <span class="number">2</span>), <span class="kw-2">&amp;</span>Rgb::new(<span class="number">255</span>, <span class="number">0</span>, <span class="number">0</span>));
+
+<span class="comment">// Or modify all of them, given their coordinates
+</span>image.map_in_place(|x, y, pixel| pixel.b = (x + y) <span class="kw">as </span>u8);
+<span class="macro">assert_eq!</span>(image.pixel(<span class="number">1</span>, <span class="number">2</span>), <span class="kw-2">&amp;</span>Rgb::new(<span class="number">255</span>, <span class="number">0</span>, <span class="number">3</span>));</code></pre></div><h4 id="changing-the-size-and-orientation"><a class="doc-anchor" href="#changing-the-size-and-orientation">§</a>Changing the size and orientation</h4>
+<div class="example-wrap"><pre class="rust rust-example-rendered"><code><span class="kw">let </span>image = Image::new(<span class="number">300</span>, <span class="number">200</span>, Rgb::white())
+    <span class="comment">// The left, top, right, and bottom bounds of the area to keep
+    </span>.cropped(<span class="number">50</span>, <span class="number">0</span>, <span class="number">250</span>, <span class="number">100</span>)
+    .rotated(<span class="number">90</span>)
+    <span class="comment">// Flips the image horizontally. To flip it vertically, use `flipped`
+    </span>.mirrored();
+
+<span class="macro">assert_eq!</span>(image.dimensions(), (<span class="number">100</span>, <span class="number">200</span>));</code></pre></div>
+<p>Images can be scaled to a new size with <a href="struct.Image.html#method.resize" title="method ril::Image::resize"><code>resize</code></a>, which takes the algorithm to use:</p>
+
+<div class="example-wrap"><pre class="rust rust-example-rendered"><code><span class="kw">let </span><span class="kw-2">mut </span>image = Image::new(<span class="number">300</span>, <span class="number">200</span>, Rgb::white());
+image.resize(<span class="number">150</span>, <span class="number">100</span>, ResizeAlgorithm::Lanczos3);
+
+<span class="macro">assert_eq!</span>(image.dimensions(), (<span class="number">150</span>, <span class="number">100</span>));</code></pre></div><h3 id="drawing-on-images"><a class="doc-anchor" href="#drawing-on-images">§</a>Drawing on images</h3>
+<p>Anything that implements <a href="trait.Draw.html" title="trait ril::Draw"><code>Draw</code></a> can be drawn on an image using <a href="struct.Image.html#method.draw" title="method ril::Image::draw"><code>draw</code></a>. This includes
+shapes such as <a href="struct.Rectangle.html" title="struct ril::Rectangle"><code>Rectangle</code></a>, <a href="struct.Ellipse.html" title="struct ril::Ellipse"><code>Ellipse</code></a>, <a href="struct.Polygon.html" title="struct ril::Polygon"><code>Polygon</code></a>, and <a href="struct.Line.html" title="struct ril::Line"><code>Line</code></a>:</p>
+
+<div class="example-wrap"><pre class="rust rust-example-rendered"><code><span class="kw">let </span><span class="kw-2">mut </span>image = Image::new(<span class="number">256</span>, <span class="number">256</span>, Rgb::white());
+
+image.draw(
+    <span class="kw-2">&amp;</span>Rectangle::at(<span class="number">16</span>, <span class="number">16</span>)
+        .with_size(<span class="number">64</span>, <span class="number">32</span>)
+        .with_fill(Rgb::new(<span class="number">255</span>, <span class="number">0</span>, <span class="number">0</span>)),
+);
+image.draw(
+    <span class="comment">// The center of the circle, followed by its radius
+    </span><span class="kw-2">&amp;</span>Ellipse::circle(<span class="number">128</span>, <span class="number">128</span>, <span class="number">50</span>)
+        .with_fill(Rgb::new(<span class="number">0</span>, <span class="number">0</span>, <span class="number">255</span>))
+        .with_border(Border::new(Rgb::black(), <span class="number">4</span>)),
+);
+
+<span class="macro">assert_eq!</span>(image.pixel(<span class="number">20</span>, <span class="number">20</span>), <span class="kw-2">&amp;</span>Rgb::new(<span class="number">255</span>, <span class="number">0</span>, <span class="number">0</span>));
+<span class="macro">assert_eq!</span>(image.pixel(<span class="number">128</span>, <span class="number">128</span>), <span class="kw-2">&amp;</span>Rgb::new(<span class="number">0</span>, <span class="number">0</span>, <span class="number">255</span>));</code></pre></div>
+<p>Everything outside of the image is cut off.</p>
+<h4 id="transparency"><a class="doc-anchor" href="#transparency">§</a>Transparency</h4>
+<p>By default, the drawn pixels replace the ones of the image, even if they are translucent. To blend
+them with the image, use <a href="enum.OverlayMode.html#variant.Merge" title="variant ril::OverlayMode::Merge"><code>OverlayMode::Merge</code></a>. This can be set for each object, or for everything
+that is drawn on an image:</p>
+
+<div class="example-wrap"><pre class="rust rust-example-rendered"><code><span class="kw">let </span><span class="kw-2">mut </span>image = Image::new(<span class="number">64</span>, <span class="number">64</span>, Rgba::white()).with_overlay_mode(OverlayMode::Merge);
+<span class="kw">let </span>black = Rgba::new(<span class="number">0</span>, <span class="number">0</span>, <span class="number">0</span>, <span class="number">51</span>); <span class="comment">// An opacity of 20%
+
+</span>image.draw(<span class="kw-2">&amp;</span>Rectangle::at(<span class="number">0</span>, <span class="number">0</span>).with_size(<span class="number">32</span>, <span class="number">32</span>).with_fill(black));
+<span class="macro">assert_eq!</span>(image.pixel(<span class="number">0</span>, <span class="number">0</span>), <span class="kw-2">&amp;</span>Rgba::new(<span class="number">204</span>, <span class="number">204</span>, <span class="number">204</span>, <span class="number">255</span>));</code></pre></div><h4 id="pasting-images"><a class="doc-anchor" href="#pasting-images">§</a>Pasting images</h4>
+<p>Images can be drawn on other images with <a href="struct.Image.html#method.paste" title="method ril::Image::paste"><code>paste</code></a>:</p>
+
+<div class="example-wrap"><pre class="rust rust-example-rendered"><code><span class="kw">let </span><span class="kw-2">mut </span>image = Image::new(<span class="number">256</span>, <span class="number">256</span>, Rgb::white());
+<span class="kw">let </span>other = Image::new(<span class="number">32</span>, <span class="number">32</span>, Rgb::black());
+
+image.paste(<span class="number">100</span>, <span class="number">50</span>, <span class="kw-2">&amp;</span>other);
+<span class="macro">assert_eq!</span>(image.pixel(<span class="number">100</span>, <span class="number">50</span>), <span class="kw-2">&amp;</span>Rgb::black());</code></pre></div>
+<p>To only paste some of the pixels, use <a href="struct.Image.html#method.paste_with_mask" title="method ril::Image::paste_with_mask"><code>paste_with_mask</code></a>.</p>
+<h4 id="gradients"><a class="doc-anchor" href="#gradients">§</a>Gradients</h4>
+<p>Shapes do not have to be filled with a single color. They can also be filled with an image, or with a
+<a href="struct.LinearGradient.html" title="struct ril::LinearGradient"><code>LinearGradient</code></a>, <a href="struct.RadialGradient.html" title="struct ril::RadialGradient"><code>RadialGradient</code></a>, or <a href="struct.ConicGradient.html" title="struct ril::ConicGradient"><code>ConicGradient</code></a>:</p>
+
+<div class="example-wrap"><pre class="rust rust-example-rendered"><code><span class="kw">use </span>ril::colors::{BLUE, RED};
+
+<span class="kw">let </span>gradient = LinearGradient::new()
+    .with_colors([RED, BLUE])
+    .with_angle_degrees(<span class="number">45.0</span>);
+
+<span class="kw">let </span><span class="kw-2">mut </span>image = Image::new(<span class="number">256</span>, <span class="number">256</span>, Rgb::white());
+image.draw(<span class="kw-2">&amp;</span>Ellipse::circle(<span class="number">128</span>, <span class="number">128</span>, <span class="number">100</span>).with_fill(gradient));</code></pre></div>
+<p>Use <a href="struct.Image.html#method.from_fill" title="associated function ril::Image::from_fill"><code>Image::from_fill</code></a> to fill an entire image. If you draw large gradients and can accept colors
+that are slightly off, <a href="struct.LinearGradient.html#method.with_exact" title="method ril::LinearGradient::with_exact"><code>with_exact(false)</code></a> makes this multiple times
+faster.</p>
+<h4 id="rendering-text"><a class="doc-anchor" href="#rendering-text">§</a>Rendering text</h4>
+<p>A <a href="struct.TextSegment.html" title="struct ril::TextSegment"><code>TextSegment</code></a> draws text using a single <a href="struct.Font.html" title="struct ril::Font"><code>Font</code></a>:</p>
+
+<div class="example-wrap"><pre class="rust rust-example-rendered"><code><span class="kw">let </span><span class="kw-2">mut </span>image = Image::new(<span class="number">512</span>, <span class="number">256</span>, Rgb::black());
+<span class="comment">// The second argument is the size to optimize the font for, any other size can be used too
+</span><span class="kw">let </span>font = Font::open(<span class="string">"Arial.ttf"</span>, <span class="number">36.0</span>)<span class="question-mark">?</span>;
+
+image.draw(<span class="kw-2">&amp;</span>TextSegment::new(<span class="kw-2">&amp;</span>font, <span class="string">"Hello, world!"</span>, Rgb::white()).with_position(<span class="number">20</span>, <span class="number">20</span>));</code></pre></div>
+<p>A <a href="struct.TextLayout.html" title="struct ril::TextLayout"><code>TextLayout</code></a> is slower, but can combine multiple segments with different fonts, sizes, and colors.
+It can also be aligned, and its dimensions can be retrieved before drawing it:</p>
+
+<div class="example-wrap"><pre class="rust rust-example-rendered"><code><span class="kw">let </span>font = Font::open(<span class="string">"Arial.ttf"</span>, <span class="number">36.0</span>)<span class="question-mark">?</span>;
+<span class="kw">let </span>bold = Font::open(<span class="string">"Arial Bold.ttf"</span>, <span class="number">36.0</span>)<span class="question-mark">?</span>;
+
+<span class="kw">let </span>(x, y) = image.center();
+<span class="kw">let </span>layout = TextLayout::new()
+    .centered() <span class="comment">// The position is the center of the text, rather than its top left corner
+    </span>.with_position(x, y)
+    .with_wrap(image.width(), WrapStyle::Word)
+    .with_segment(<span class="kw-2">&amp;</span>TextSegment::new(<span class="kw-2">&amp;</span>font, <span class="string">"Here is some "</span>, Rgb::white()))
+    .with_segment(<span class="kw-2">&amp;</span>TextSegment::new(<span class="kw-2">&amp;</span>bold, <span class="string">"bold text"</span>, Rgb::white()));
+
+image.draw(<span class="kw-2">&amp;</span>layout);</code></pre></div><h3 id="using-a-part-of-an-image"><a class="doc-anchor" href="#using-a-part-of-an-image">§</a>Using a part of an image</h3>
+<p>An <a href="struct.ImageView.html" title="struct ril::ImageView"><code>ImageView</code></a> references a rectangular part of an image without copying it, similar to how a slice
+references a part of a <a href="https://doc.rust-lang.org/1.100.1/alloc/vec/struct.Vec.html" title="struct alloc::vec::Vec"><code>Vec</code></a>. Methods that only have to read an image accept views as well:</p>
+
+<div class="example-wrap"><pre class="rust rust-example-rendered"><code><span class="kw">let </span>image = Image::from_fn(<span class="number">256</span>, <span class="number">256</span>, |x, y| Rgb::new(x <span class="kw">as </span>u8, y <span class="kw">as </span>u8, <span class="number">0</span>));
+
+<span class="comment">// The left, top, right, and bottom bounds of the view
+</span><span class="kw">let </span>view = image.view(<span class="number">100</span>, <span class="number">100</span>, <span class="number">200</span>, <span class="number">200</span>);
+<span class="macro">assert_eq!</span>(view.pixel(<span class="number">0</span>, <span class="number">0</span>), <span class="kw-2">&amp;</span>Rgb::new(<span class="number">100</span>, <span class="number">100</span>, <span class="number">0</span>));
+
+<span class="kw">let </span><span class="kw-2">mut </span>other = Image::new(<span class="number">100</span>, <span class="number">100</span>, Rgb::black());
+other.paste(<span class="number">0</span>, <span class="number">0</span>, view);</code></pre></div>
+<p>An <a href="struct.ImageViewMut.html" title="struct ril::ImageViewMut"><code>ImageViewMut</code></a> can also be modified. Everything outside of it stays the same, which makes it
+possible to only draw on, filter, or invert a part of an image. See the <a href="view/index.html" title="mod ril::view"><code>view</code></a> module for more.</p>
+<h3 id="filters"><a class="doc-anchor" href="#filters">§</a>Filters</h3>
+<p>Filters such as blurs change each pixel based on the ones around it. They are applied in place with
+<a href="struct.Image.html#method.apply_filter" title="method ril::Image::apply_filter"><code>apply_filter</code></a>, or to a new image with <a href="struct.Image.html#method.filtered" title="method ril::Image::filtered"><code>filtered</code></a>:</p>
+
+<div class="example-wrap"><pre class="rust rust-example-rendered"><code><span class="kw">let </span><span class="kw-2">mut </span>image = Image::new(<span class="number">256</span>, <span class="number">256</span>, Rgb::white());
+image.apply_filter(<span class="kw-2">&amp;</span>GaussianBlur::new(<span class="number">2.0</span>));
+<span class="comment">// Only sharpen the top left corner
+</span>image.view_mut(<span class="number">0</span>, <span class="number">0</span>, <span class="number">64</span>, <span class="number">64</span>).apply_filter(<span class="kw-2">&amp;</span>Convolution::sharpen(<span class="number">1.0</span>));</code></pre></div>
+<p>See the <a href="filter/index.html" title="mod ril::filter"><code>filter</code></a> module for a list of all filters, and for how to create your own convolutions.</p>
+<h3 id="paletted-images"><a class="doc-anchor" href="#paletted-images">§</a>Paletted images</h3>
+<p>The pixels of an image can also be indices into a palette, for which the <a href="struct.Paletted8.html" title="struct ril::Paletted8"><code>Paletted8</code></a> pixel type is
+used. Such images are smaller, and changing their colors only has to change the palette:</p>
+
+<div class="example-wrap"><pre class="rust rust-example-rendered"><code><span class="kw">let </span>image = Image::from_fn(<span class="number">256</span>, <span class="number">256</span>, |x, <span class="kw">_</span>| <span class="kw">if </span>x &lt; <span class="number">128 </span>{ Rgb::black() } <span class="kw">else </span>{ Rgb::white() });
+<span class="comment">// The argument is the maximum amount of colors in the palette
+</span><span class="kw">let </span><span class="kw-2">mut </span>image: Image&lt;Paletted8&lt;Rgb&gt;&gt; = image.quantize(<span class="number">255</span>);
+<span class="macro">assert_eq!</span>(image.palette().unwrap().len(), <span class="number">2</span>);
+
+image.invert();
+<span class="macro">assert_eq!</span>(image.color_at(<span class="number">0</span>, <span class="number">0</span>), Rgb::white());</code></pre></div>
+<p>See the <a href="palette/index.html" title="mod ril::palette"><code>palette</code></a> module for how to use colors that are not in the palette yet.</p>
+<h3 id="animated-images"><a class="doc-anchor" href="#animated-images">§</a>Animated images</h3>
+<p>An <a href="struct.ImageSequence.html" title="struct ril::ImageSequence"><code>ImageSequence</code></a> is made up of <a href="struct.Frame.html" title="struct ril::Frame"><code>Frame</code></a>s, which are images with additional data such as a delay.
+Frames dereference to an <a href="struct.Image.html" title="struct ril::Image"><code>Image</code></a>, so all of its methods can be used on them.</p>
+<p><a href="struct.ImageSequence.html#method.open" title="associated function ril::ImageSequence::open"><code>ImageSequence::open</code></a> decodes one frame at a time, so they never have to be in memory all at once:</p>
+
+<div class="example-wrap"><pre class="rust rust-example-rendered"><code><span class="kw">let </span><span class="kw-2">mut </span>output = ImageSequence::&lt;Rgba&gt;::new();
+
+<span class="kw">for </span>frame <span class="kw">in </span>ImageSequence::&lt;Rgba&gt;::open(<span class="string">"sample.gif"</span>)<span class="question-mark">? </span>{
+    <span class="kw">let </span><span class="kw-2">mut </span>frame = frame<span class="question-mark">?</span>;
+    frame.invert();
+    output.push_frame(frame);
+}
+
+output.save_inferred(<span class="string">"inverted.gif"</span>)<span class="question-mark">?</span>;</code></pre></div>
+<p>This does collect all of the new frames before saving them. They can also be encoded one at a time by
+using an <a href="trait.Encoder.html" title="trait ril::Encoder"><code>Encoder</code></a> directly:</p>
+
+<div class="example-wrap"><pre class="rust rust-example-rendered"><code><span class="kw">use </span>ril::encodings::gif::GifEncoder;
+<span class="kw">use </span>std::fs::File;
+
+<span class="kw">let </span><span class="kw-2">mut </span>frames = ImageSequence::&lt;Rgba&gt;::open(<span class="string">"sample.gif"</span>)<span class="question-mark">?</span>;
+
+<span class="comment">// The encoder needs to know the size of the image, which it gets from the first frame
+</span><span class="kw">let </span>first = frames.next().expect(<span class="string">"there are no frames"</span>)<span class="question-mark">?</span>;
+<span class="kw">let </span><span class="kw-2">mut </span>encoder = GifEncoder::new(File::create(<span class="string">"inverted.gif"</span>)<span class="question-mark">?</span>, <span class="kw-2">&amp;</span>first)<span class="question-mark">?</span>;
+
+encoder.add_frame(<span class="kw-2">&amp;</span>first.map_image(|image| image.inverted()))<span class="question-mark">?</span>;
+<span class="kw">for </span>frame <span class="kw">in </span>frames {
+    encoder.add_frame(<span class="kw-2">&amp;</span>frame<span class="question-mark">?</span>.map_image(|image| image.inverted()))<span class="question-mark">?</span>;
+}
+encoder.finish()<span class="question-mark">?</span>;</code></pre></div></div></details><h2 id="modules" class="section-header">Modules<a href="#modules" class="anchor">§</a></h2><dl class="item-table"><dt><a class="mod" href="colors/index.html" title="mod ril::colors">colors</a></dt><dd>RGB color constants, which includes all preset colors specified in X11/CSS3.</dd><dt><a class="mod" href="draw/index.html" title="mod ril::draw">draw</a></dt><dd>Encloses most drawing implementations and drawable objects.</dd><dt><a class="mod" href="encode/index.html" title="mod ril::encode">encode</a></dt><dd>Houses Encoder, Decoder, and frame iterator traits.</dd><dt><a class="mod" href="encodings/index.html" title="mod ril::encodings">encodings</a></dt><dd>Contains encoder and decoder implementations for various image formats.</dd><dt><a class="mod" href="error/index.html" title="mod ril::error">error</a></dt><dd>Common error types.</dd><dt><a class="mod" href="fill/index.html" title="mod ril::fill">fill</a></dt><dd>Includes the <a href="trait.Fill.html" title="trait ril::Fill"><code>Fill</code></a> and <a href="trait.IntoFill.html" title="trait ril::IntoFill"><code>IntoFill</code></a> traits and primitive fill types such as <a href="fill/struct.SolidFill.html" title="struct ril::fill::SolidFill"><code>SolidFill</code></a>.</dd><dt><a class="mod" href="filter/index.html" title="mod ril::filter">filter</a></dt><dd>Filters that can be applied on images.</dd><dt><a class="mod" href="gradient/index.html" title="mod ril::gradient">gradient</a></dt><dd>Handles rendering and logic of gradients.</dd><dt><a class="mod" href="palette/index.html" title="mod ril::palette">palette</a></dt><dd>Palette resolution policies and reverse color lookup.</dd><dt><a class="mod" href="pixel/index.html" title="mod ril::pixel">pixel</a></dt><dd>Encloses pixel-related traits and pixel type implementations.</dd><dt><a class="mod" href="prelude/index.html" title="mod ril::prelude">prelude</a></dt><dd>The crate prelude exports. Importing this with a wildcard will import most items from RIL that
 can be useful for image processing, along with bringing crucial traits into scope.</dd><dt><a class="mod" href="quantize/index.html" title="mod ril::quantize">quantize</a></dt><dd>Quantizes unpaletted pixel data to paletted data by quantizing the colors into a palette.</dd><dt><a class="mod" href="sequence/index.html" title="mod ril::sequence">sequence</a></dt><dd>Implements the animated image and image sequence interface.</dd><dt><a class="mod" href="text/index.html" title="mod ril::text">text</a></dt><dd>Implements the font/text rasterizing and layout interface.</dd><dt><a class="mod" href="view/index.html" title="mod ril::view">view</a></dt><dd>Borrowed views of <a href="struct.Image.html" title="struct ril::Image"><code>Image</code></a>s.</dd></dl><h2 id="structs" class="section-header">Structs<a href="#structs" class="anchor">§</a></h2><dl class="item-table"><dt><a class="struct" href="struct.BitPixel.html" title="struct ril::BitPixel">BitPixel</a></dt><dd>Represents a single-bit pixel that represents either a pixel that is on or off.</dd><dt><a class="struct" href="struct.Border.html" title="struct ril::Border">Border</a></dt><dd>Represents a shape border.</dd><dt><a class="struct" href="struct.BoxBlur.html" title="struct ril::BoxBlur">BoxBlur</a></dt><dd>A box blur, which averages all pixels in a square around each pixel.</dd><dt><a class="struct" href="struct.ConicGradient.html" title="struct ril::ConicGradient">Conic<wbr>Gradient</a></dt><dd>A conic gradient.</dd><dt><a class="struct" href="struct.Convolution.html" title="struct ril::Convolution">Convolution</a></dt><dd>A filter that performs a convolution between a <a href="filter/trait.Kernel.html" title="trait ril::filter::Kernel"><code>Kernel</code></a> and the image.</dd><dt><a class="struct" href="struct.DynamicKernel.html" title="struct ril::DynamicKernel">Dynamic<wbr>Kernel</a></dt><dd>A kernel with a size that is only known at runtime.</dd><dt><a class="struct" href="struct.Ellipse.html" title="struct ril::Ellipse">Ellipse</a></dt><dd>An ellipse, which could be a circle.</dd><dt><a class="struct" href="struct.EncoderMetadata.html" title="struct ril::EncoderMetadata">Encoder<wbr>Metadata</a></dt><dd>Manually configured encoder metadata. This is used to provide fine-grained control over the
 encoder. Not all encoders will use/consider all of these options.</dd><dt><a class="struct" href="struct.Font.html" title="struct ril::Font">Font</a></dt><dd>Represents a single font along with its alternatives used to render text.
 Currently, this supports TrueType and OpenType fonts.</dd><dt><a class="struct" href="struct.Frame.html" title="struct ril::Frame">Frame</a></dt><dd>Represents a frame in an image sequence. It encloses an <a href="struct.Image.html" title="struct ril::Image"><code>Image</code></a> and extra metadata
