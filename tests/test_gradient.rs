@@ -32,3 +32,15 @@ fn test_gradients_do_not_change_colors() {
         );
     }
 }
+
+#[test]
+fn test_single_color_gradient() {
+    let color = Rgba::new(1, 2, 3, 4);
+    let mut image = Image::new(9, 9, Rgba::black());
+    image.draw(
+        &Rectangle::at(0, 0)
+            .with_size(9, 9)
+            .with_fill(LinearGradient::new().with_color(color)),
+    );
+    assert_eq!(image.data(), [color; 81]);
+}
