@@ -1,5 +1,7 @@
 //! Writes and reads integers that do not take up entire bytes, starting from the least significant bit.
 
+#![allow(dead_code)] // what is used depends on the enabled features
+
 /// Writes bits to a vector.
 #[derive(Clone, Default)]
 pub struct BitWriter {
