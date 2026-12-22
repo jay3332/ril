@@ -18,7 +18,7 @@ jobs:
       url: "https://jay3332.github.io/ril/benchmark/index.html"
 
     steps:
-    - uses: actions/checkout@v4
+    - uses: actions/checkout@v7
 
     - name: Install latest stable Rust toolchain
       uses: dtolnay/rust-toolchain@stable
@@ -26,11 +26,11 @@ jobs:
     - name: Setup cache
       uses: Swatinem/rust-cache@v2
     
-    - name: Install gnuplot and neofetch
-      run: sudo apt update && sudo apt install gnuplot neofetch
+    - name: Install gnuplot
+      run: sudo apt update && sudo apt install -y gnuplot
     
     - name: Show system specs
-      run: neofetch --stdout
+      run: lscpu && free -h
 
     - name: Install cargo-criterion
       uses: Cryptex-github/cached-cargo-install@main
@@ -49,7 +49,7 @@ jobs:
       run: cargo criterion --all-features --message-format=json | criterion-table > BENCHMARKS.md
     
     - name: Upload artifact
-      uses: actions/upload-artifact@v4
+      uses: actions/upload-artifact@v7
       with:
         name: BENCHMARKS.md
         path: BENCHMARKS.md
@@ -61,7 +61,7 @@ jobs:
       run: echo "For more details, visit [https://jay3332.github.io/ril/benchmark/index.html](https://jay3332.github.io/ril/benchmark/index.html)" >> $GITHUB_STEP_SUMMARY
     
     - name: Deploy
-      uses: peaceiris/actions-gh-pages@v3
+      uses: peaceiris/actions-gh-pages@v4
       if: ${{ github.ref == 'refs/heads/main' }}
       with:
         github_token: ${{ secrets.GITHUB_TOKEN }}
@@ -70,7 +70,7 @@ jobs:
         destination_dir: benchmark
 
     - name: Save data
-      uses: peaceiris/actions-gh-pages@v3
+      uses: peaceiris/actions-gh-pages@v4
       if: ${{ github.ref == 'refs/heads/main' }}
       with:
         github_token: ${{ secrets.GITHUB_TOKEN }}
