@@ -1,6 +1,6 @@
 use crate::{
     encode, encodings::color_bytes, pixel::pixels_from_bytes, ColorType, Decoder, DisposalMethod,
-    Encoder, Error, Frame, FrameIterator, Image, ImageFormat, LoopCount, Pixel,
+    Encoder, Error, Frame, FrameIterator, Image, ImageFormat, ImageView, LoopCount, Pixel,
 };
 use libwebp_sys as libwebp;
 use std::{
@@ -86,7 +86,7 @@ impl Drop for EncodedData {
 #[allow(clippy::cast_lossless, clippy::cast_possible_wrap)]
 fn encode_image<P: Pixel>(
     options: &WebPEncoderOptions,
-    image: &Image<P>,
+    image: ImageView<'_, P>,
 ) -> crate::Result<EncodedData> {
     let encoding_error = |message: &str| Err(Error::EncodingError(message.to_string()));
 
@@ -107,9 +107,9 @@ fn encode_image<P: Pixel>(
         (*picture).writer = Some(_wrapped);
         (*picture).custom_ptr = addr_of_mut!(writer.0).cast();
 
-        // SAFETY: images always have exactly `width * height` pixels, so the buffers passed below
+        // SAFETY: images and views always have exactly `width * height` pixels, so the buffers passed below
         // are as large as libwebp expects them to be.
-        let imported = match image.data[0].color_type() {
+        let imported = match image.pixel(0, 0).color_type() {
             ColorType::Rgba | ColorType::PaletteRgba | ColorType::LumaA => {
                 let bytes = color_bytes(
                     image,

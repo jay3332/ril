@@ -1,6 +1,8 @@
 //! Houses Encoder, Decoder, and frame iterator traits.
 
-use crate::{ColorType, DisposalMethod, Error, Frame, Image, ImageSequence, LoopCount, Pixel};
+use crate::{
+    ColorType, DisposalMethod, Error, Frame, Image, ImageSequence, ImageView, LoopCount, Pixel,
+};
 use std::ops::DerefMut;
 use std::{
     io::{Read, Write},
@@ -10,7 +12,9 @@ use std::{
 };
 
 mod sealed {
-    use super::{Arc, ColorType, DisposalMethod, Duration, Frame, Image, LoopCount, Pixel};
+    use super::{
+        Arc, ColorType, DisposalMethod, Duration, Frame, Image, ImageView, LoopCount, Pixel,
+    };
 
     pub trait HasEncoderMetadata<C: Default, P: Pixel>: Sized {
         fn width(&self) -> u32;
@@ -33,7 +37,7 @@ mod sealed {
     }
 
     pub trait FrameLike<P: Pixel> {
-        fn image(&self) -> &Image<P>;
+        fn image(&self) -> ImageView<'_, P>;
         fn delay(&self) -> Option<Duration>;
         fn disposal(&self) -> Option<DisposalMethod>;
         fn offset(&self) -> (u32, u32) {
@@ -41,9 +45,21 @@ mod sealed {
         }
     }
 
+    impl<P: Pixel> FrameLike<P> for ImageView<'_, P> {
+        fn image(&self) -> ImageView<'_, P> {
+            *self
+        }
+        fn delay(&self) -> Option<Duration> {
+            None
+        }
+        fn disposal(&self) -> Option<DisposalMethod> {
+            None
+        }
+    }
+
     impl<P: Pixel> FrameLike<P> for Image<P> {
-        fn image(&self) -> &Self {
-            self
+        fn image(&self) -> ImageView<'_, P> {
+            self.as_view()
         }
         fn delay(&self) -> Option<Duration> {
             None
@@ -54,8 +70,8 @@ mod sealed {
     }
 
     impl<P: Pixel> FrameLike<P> for Frame<P> {
-        fn image(&self) -> &Image<P> {
-            self.image()
+        fn image(&self) -> ImageView<'_, P> {
+            self.image().as_view()
         }
         fn delay(&self) -> Option<Duration> {
             Some(self.delay())
@@ -70,6 +86,27 @@ mod sealed {
 }
 
 pub(crate) use sealed::*;
+
+impl<C: Default, P: Pixel> HasEncoderMetadata<C, P> for ImageView<'_, P> {
+    fn width(&self) -> u32 {
+        ImageView::width(self)
+    }
+    fn height(&self) -> u32 {
+        ImageView::height(self)
+    }
+    fn color_type(&self) -> ColorType {
+        self.pixel(0, 0).color_type()
+    }
+    fn bit_depth(&self) -> u8 {
+        P::BIT_DEPTH
+    }
+    fn palette(&self) -> Option<&[P::Color]> {
+        ImageView::palette(self)
+    }
+    fn palette_arc(&self) -> Option<Arc<[P::Color]>> {
+        ImageView::palette_arc(self).cloned()
+    }
+}
 
 impl<C: Default, P: Pixel> HasEncoderMetadata<C, P> for &Image<P> {
     fn width(&self) -> u32 {
@@ -197,6 +234,19 @@ pub struct EncoderMetadata<P: Pixel> {
     pub bit_depth: u8,
     /// The palette of the image.
     pub palette: Option<Arc<[P::Color]>>,
+}
+
+impl<P: Pixel> From<ImageView<'_, P>> for EncoderMetadata<P> {
+    fn from(view: ImageView<'_, P>) -> Self {
+        Self {
+            width: view.width(),
+            height: view.height(),
+            sequence: None,
+            color_type: HasEncoderMetadata::<(), P>::color_type(&view),
+            bit_depth: P::BIT_DEPTH,
+            palette: view.palette_arc().cloned(),
+        }
+    }
 }
 
 macro_rules! impl_from_metadata {
@@ -554,13 +604,17 @@ pub trait Encoder<P: Pixel, W: Write>: Sized {
     /// * An error occured during encoding or writing.
     fn finish(self) -> crate::Result<()>;
 
-    /// Encodes a static image into the given writer.
+    /// Encodes a static image, or a view of one, into the given writer.
     ///
     /// # Errors
     /// * An error occured during encoding.
-    fn encode_static(image: &Image<P>, dest: W) -> crate::Result<()> {
+    fn encode_static<'img>(image: impl Into<ImageView<'img, P>>, dest: W) -> crate::Result<()>
+    where
+        P: 'img,
+    {
+        let image = image.into();
         let mut encoder = Self::new(dest, image)?;
-        encoder.add_frame(image)?;
+        encoder.add_frame(&image)?;
         encoder.finish()
     }
 
