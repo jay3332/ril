@@ -39,6 +39,7 @@ static = ["libwebp-sys2?/static"]
 
 [dev-dependencies]
 criterion = "^0.4"
+gif = "^0.13"
 image = "^0"
 imageproc = "^0.23"
 png = "^0.17"

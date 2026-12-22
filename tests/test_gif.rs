@@ -41,6 +41,47 @@ fn test_gif_palette_decode() -> ril::Result<()> {
     Ok(())
 }
 
+/// Encodes a 4x4 GIF where the second frame only covers the 2x2 square in the middle.
+fn partial_gif(repeat: Option<gif::Repeat>) -> Vec<u8> {
+    let mut out = Vec::new();
+    let mut encoder = gif::Encoder::new(&mut out, 4, 4, &[0, 0, 0, 255, 0, 0]).unwrap();
+    if let Some(repeat) = repeat {
+        encoder.set_repeat(repeat).unwrap();
+    }
+
+    let first = gif::Frame::from_indexed_pixels(4, 4, vec![0; 16], None);
+    encoder.write_frame(&first).unwrap();
+
+    let mut second = gif::Frame::from_indexed_pixels(2, 2, vec![1; 4], None);
+    (second.left, second.top) = (1, 2);
+    encoder.write_frame(&second).unwrap();
+
+    drop(encoder);
+    out
+}
+
+#[test]
+fn test_gif_frame_offset_round_trip() -> ril::Result<()> {
+    let original = partial_gif(None);
+    let sequence =
+        ImageSequence::<Rgb>::from_bytes(ImageFormat::Gif, &original)?.into_sequence()?;
+
+    let mut encoded = Vec::new();
+    sequence.encode(ImageFormat::Gif, &mut encoded)?;
+
+    for bytes in [original, encoded] {
+        let frames = ImageSequence::<Rgb>::from_bytes(ImageFormat::Gif, &bytes)?
+            .collect::<ril::Result<Vec<_>>>()?;
+
+        assert_eq!(frames[0].dimensions(), (4, 4));
+        assert_eq!(frames[0].offset(), (0, 0));
+        assert_eq!(frames[1].dimensions(), (2, 2));
+        assert_eq!(frames[1].offset(), (1, 2));
+        assert_eq!(frames[1].pixel(0, 0), &Rgb::new(255, 0, 0));
+    }
+    Ok(())
+}
+
 #[test]
 fn test_gif_rejects_oversized_images() {
     let result = Image::new(70_000, 1, Rgb::black()).encode(ImageFormat::Gif, &mut Vec::new());
