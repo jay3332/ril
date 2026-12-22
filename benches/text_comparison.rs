@@ -18,7 +18,7 @@ pub fn bench_text_rendering(c: &mut Criterion) {
         b.iter(|| {
             TextSegment::new(&font, sample, Rgba::new(0, 0, 0, 255))
                 .with_position(5, 5)
-                .draw(&mut image);
+                .draw(&mut image.as_view_mut());
         })
     });
 

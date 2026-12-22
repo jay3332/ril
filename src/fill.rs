@@ -4,7 +4,7 @@
 //! allow anything that implements [`IntoFill`], which includes things such as [`Pixel`]s for solid
 //! fills, [`gradient`][crate::gradient] types, and even [`Image`]s for image fills.
 
-use crate::{Image, OverlayMode, Pixel};
+use crate::{Image, ImageView, ImageViewMut, OverlayMode, Pixel};
 
 pub type BoundingBox<T> = (T, T, T, T);
 
@@ -40,12 +40,19 @@ pub trait Fill<P: Pixel>: Clone {
     fn get_pixel(&self, x: u32, y: u32) -> P;
 
     /// Plots the fill at the given coordinates on the given image.
-    fn plot(&self, image: &mut Image<P>, x: u32, y: u32, mode: OverlayMode) {
+    fn plot(&self, image: &mut ImageViewMut<'_, P>, x: u32, y: u32, mode: OverlayMode) {
         image.overlay_pixel_with_mode(x, y, self.get_pixel(x, y), mode);
     }
 
     /// Plots the fill at the given coordinates on the given image with a custom alpha value.
-    fn plot_with_alpha(&self, image: &mut Image<P>, x: u32, y: u32, mode: OverlayMode, alpha: u8) {
+    fn plot_with_alpha(
+        &self,
+        image: &mut ImageViewMut<'_, P>,
+        x: u32,
+        y: u32,
+        mode: OverlayMode,
+        alpha: u8,
+    ) {
         image.overlay_pixel_with_alpha(x, y, self.get_pixel(x, y), mode, alpha);
     }
 }
@@ -64,7 +71,16 @@ impl<'a, P: Pixel> IntoFill for &'a Image<P> {
     type Fill = ImageFill<'a, Self::Pixel>;
 
     fn into_fill(self) -> Self::Fill {
-        ImageFill(self)
+        ImageFill::new(self)
+    }
+}
+
+impl<'a, P: Pixel> IntoFill for ImageView<'a, P> {
+    type Pixel = P;
+    type Fill = ImageFill<'a, Self::Pixel>;
+
+    fn into_fill(self) -> Self::Fill {
+        ImageFill::new(self)
     }
 }
 
@@ -103,27 +119,24 @@ impl<P: Pixel> Fill<P> for SolidFill<P> {
 /// As a rule of thumb, if you are unsure that the image in this fill matches or has higher
 /// dimensions than the object being drawn using this fill, resize the image to fit.
 #[derive(Copy, Clone)]
-pub struct ImageFill<'a, P: Pixel>(&'a Image<P>);
+pub struct ImageFill<'a, P: Pixel>(ImageView<'a, P>);
 
 impl<'a, P: Pixel> ImageFill<'a, P> {
-    /// Creates a new image fill from the given image.
+    /// Creates a new image fill from the given image, or a view of one.
     #[must_use]
-    pub const fn new(image: &'a Image<P>) -> Self {
-        Self(image)
+    pub fn new(image: impl Into<ImageView<'a, P>>) -> Self {
+        Self(image.into())
     }
 
-    /// Returns a reference to the host image.
+    /// Returns a view of the host image.
     #[must_use]
-    pub const fn image(&self) -> &'a Image<P> {
+    pub const fn image(&self) -> ImageView<'a, P> {
         self.0
     }
 }
 
 impl<P: Pixel> Fill<P> for ImageFill<'_, P> {
     fn get_pixel(&self, x: u32, y: u32) -> P {
-        self.0
-            .get_pixel(x, y)
-            .copied()
-            .unwrap_or_else(|| self.0.data[0])
+        *self.0.get_pixel(x, y).unwrap_or_else(|| self.0.pixel(0, 0))
     }
 }
