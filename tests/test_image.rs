@@ -2,6 +2,24 @@ use ril::prelude::*;
 use ril::Error;
 
 #[test]
+#[should_panic(expected = "at least one pixel")]
+fn test_from_pixels_rejects_empty_input() {
+    let _ = Image::<Rgb>::from_pixels(2, []);
+}
+
+#[test]
+#[should_panic(expected = "at least one pixel")]
+fn test_from_paletted_pixels_rejects_empty_input() {
+    let _ = Image::<Paletted8<Rgb>>::from_paletted_pixels(2, vec![Rgb::white()], []);
+}
+
+#[test]
+#[should_panic(expected = "too large")]
+fn test_new_rejects_overflowing_dimensions() {
+    let _ = Image::new(65_536, 65_536, Luma::new(0));
+}
+
+#[test]
 fn test_hex_codes_reject_multi_byte_characters() {
     for hex in ["€", "€€", "#€€", "é00", "é0", "€€ab"] {
         assert!(matches!(Rgb::from_hex(hex), Err(Error::InvalidHexCode(_))));
