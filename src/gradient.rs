@@ -1,8 +1,6 @@
 //! Handles rendering and logic of gradients.
 
 #![allow(clippy::cast_lossless, clippy::cast_precision_loss)]
-// `[r, g, b, a]` states what the channels are, which converting the tuple directly would not.
-#![allow(clippy::tuple_array_conversions)]
 
 use crate::fill::{BoundingBox, Fill, IntoFill};
 use crate::{Pixel, Rgba};
@@ -416,8 +414,8 @@ impl<P: Pixel> Fill<P> for LinearGradientFill<P> {
         let t = scale(x, self.width).mul_add(self.tx, scale(y, self.height) * self.ty);
 
         // Get the color from the gradient.
-        let (r, g, b, a) = self.gradient.at(0.5 + t).to_linear_rgba_u8();
-        P::from_raw_parts(crate::ColorType::Rgba, 8, &[r, g, b, a]).unwrap()
+        let color = self.gradient.at(0.5 + t).to_rgba8();
+        P::from_raw_parts(crate::ColorType::Rgba, 8, &color).unwrap()
     }
 }
 
@@ -620,8 +618,8 @@ impl<P: Pixel> Fill<P> for RadialGradientFill<P> {
         };
 
         // Get the color from the gradient
-        let (r, g, b, a) = self.gradient.at(dist / self.dist).to_linear_rgba_u8();
-        P::from_raw_parts(crate::ColorType::Rgba, 8, &[r, g, b, a]).unwrap()
+        let color = self.gradient.at(dist / self.dist).to_rgba8();
+        P::from_raw_parts(crate::ColorType::Rgba, 8, &color).unwrap()
     }
 }
 
@@ -767,7 +765,7 @@ impl<P: Pixel> Fill<P> for ConicGradientFill<P> {
         angle /= std::f64::consts::TAU;
 
         // Get the color from the gradient
-        let (r, g, b, a) = self.gradient.at(angle + 0.5).to_linear_rgba_u8();
-        P::from_raw_parts(crate::ColorType::Rgba, 8, &[r, g, b, a]).unwrap()
+        let color = self.gradient.at(angle + 0.5).to_rgba8();
+        P::from_raw_parts(crate::ColorType::Rgba, 8, &color).unwrap()
     }
 }
