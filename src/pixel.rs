@@ -5,7 +5,7 @@ use crate::{
     image::OverlayMode,
     palette::Resolved,
     Error::{DecodingError, InvalidHexCode, InvalidPaletteIndex, UnsupportedColorType},
-    FromVector, Image, IntoVector, Result, Vector,
+    Image, Result,
 };
 use std::{
     borrow::Cow,
@@ -542,25 +542,6 @@ impl Not for BitPixel {
     }
 }
 
-impl IntoVector<1> for BitPixel {
-    type Element = u8;
-
-    #[inline]
-    fn into_vector(self) -> Vector<1, Self::Element> {
-        let [p] = self.as_bytes();
-        Vector::new([p])
-    }
-}
-
-impl FromVector<1> for BitPixel {
-    type Element = u8;
-
-    #[inline]
-    fn from_vector(vector: Vector<1, Self::Element>) -> Self {
-        Self(vector[0] > 127)
-    }
-}
-
 /// Rescales big-endian samples from one bit depth to another, mapping the full range of the source
 /// depth to the full range of the target depth.
 ///
@@ -779,24 +760,6 @@ impl Not for Luma {
     }
 }
 
-impl IntoVector<1> for Luma {
-    type Element = u8;
-
-    #[inline]
-    fn into_vector(self) -> Vector<1, Self::Element> {
-        Vector::new([self.0])
-    }
-}
-
-impl FromVector<1> for Luma {
-    type Element = u8;
-
-    #[inline]
-    fn from_vector(vector: Vector<1, Self::Element>) -> Self {
-        Self(vector[0])
-    }
-}
-
 impl Luma {
     /// Creates a new Luma pixel with the given luminance value.
     #[must_use]
@@ -921,28 +884,6 @@ impl Not for Rgb {
             r: !self.r,
             g: !self.g,
             b: !self.b,
-        }
-    }
-}
-
-impl IntoVector<3> for Rgb {
-    type Element = u8;
-
-    #[inline]
-    fn into_vector(self) -> Vector<3, Self::Element> {
-        Vector::new([self.r, self.g, self.b])
-    }
-}
-
-impl FromVector<3> for Rgb {
-    type Element = u8;
-
-    #[inline]
-    fn from_vector(vector: Vector<3, Self::Element>) -> Self {
-        Self {
-            r: vector[0],
-            g: vector[1],
-            b: vector[2],
         }
     }
 }
@@ -1344,29 +1285,6 @@ impl Not for Rgba {
             g: !self.g,
             b: !self.b,
             a: self.a,
-        }
-    }
-}
-
-impl IntoVector<4> for Rgba {
-    type Element = u8;
-
-    #[inline]
-    fn into_vector(self) -> Vector<4, Self::Element> {
-        Vector::new([self.r, self.g, self.b, self.a])
-    }
-}
-
-impl FromVector<4> for Rgba {
-    type Element = u8;
-
-    #[inline]
-    fn from_vector(vector: Vector<4, Self::Element>) -> Self {
-        Self {
-            r: vector[0],
-            g: vector[1],
-            b: vector[2],
-            a: vector[3],
         }
     }
 }
