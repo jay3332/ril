@@ -71,7 +71,7 @@ mod sealed {
 
 pub(crate) use sealed::*;
 
-impl<'a, C: Default, P: Pixel> HasEncoderMetadata<C, P> for &'a Image<P> {
+impl<C: Default, P: Pixel> HasEncoderMetadata<C, P> for &Image<P> {
     fn width(&self) -> u32 {
         self.width.get()
     }
@@ -102,7 +102,7 @@ fn frame_extent<P: Pixel>(frame: &Frame<P>) -> (u32, u32) {
     (x.saturating_add(width), y.saturating_add(height))
 }
 
-impl<'a, C: Default, P: Pixel> HasEncoderMetadata<C, P> for &'a Frame<P> {
+impl<C: Default, P: Pixel> HasEncoderMetadata<C, P> for &Frame<P> {
     fn width(&self) -> u32 {
         frame_extent(self).0
     }
@@ -126,7 +126,7 @@ impl<'a, C: Default, P: Pixel> HasEncoderMetadata<C, P> for &'a Frame<P> {
     }
 }
 
-impl<'a, C: Default, P: Pixel> HasEncoderMetadata<C, P> for &'a ImageSequence<P> {
+impl<C: Default, P: Pixel> HasEncoderMetadata<C, P> for &ImageSequence<P> {
     fn width(&self) -> u32 {
         self.iter()
             .map(|frame| frame_extent(frame).0)

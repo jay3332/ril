@@ -363,7 +363,7 @@ fn render_layout_with_alignment<P: Pixel>(
     }
 }
 
-impl<'font, 'text, P: Pixel> Draw<P> for TextSegment<'font, 'text, P> {
+impl<P: Pixel> Draw<P> for TextSegment<'_, '_, P> {
     fn draw<I: DerefMut<Target = Image<P>>>(&self, mut image: I) {
         render_layout(&mut *image, &[self.font.inner()], &self.layout());
     }
@@ -753,7 +753,7 @@ impl<'a, P: Pixel> TextLayout<'a, P> {
     }
 }
 
-impl<'a, P: Pixel> Draw<P> for TextLayout<'a, P> {
+impl<P: Pixel> Draw<P> for TextLayout<'_, P> {
     fn draw<I: DerefMut<Target = Image<P>>>(&self, mut image: I) {
         let image = &mut *image;
 
@@ -780,7 +780,7 @@ impl<'a, P: Pixel> Draw<P> for TextLayout<'a, P> {
     }
 }
 
-impl<'a, P: Pixel> Default for TextLayout<'a, P> {
+impl<P: Pixel> Default for TextLayout<'_, P> {
     fn default() -> Self {
         Self::new()
     }
