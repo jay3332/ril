@@ -5,7 +5,7 @@
 use crate::{Draw, Error::FontError, ImageViewMut, OverlayMode, Pixel};
 
 use fontdue::{
-    layout::{CoordinateSystem, Layout, LayoutSettings, TextStyle},
+    layout::{CoordinateSystem, GlyphPosition, Layout, LayoutSettings, TextStyle},
     FontSettings,
 };
 use std::{fs::File, io::Read, path::Path};
@@ -269,6 +269,41 @@ impl<'font, 'text, P: Pixel> TextSegment<'font, 'text, P> {
     }
 }
 
+/// Rasterizes and draws a single glyph of a layout.
+fn render_glyph<P: Pixel>(
+    image: &mut ImageViewMut<'_, P>,
+    fonts: &[&fontdue::Font],
+    glyph: &GlyphPosition<(P, OverlayMode)>,
+    (x, y): (i32, i32),
+) {
+    if glyph.width == 0 || glyph.height == 0 || glyph.char_data.is_whitespace() {
+        return;
+    }
+
+    let (fill, overlay) = glyph.user_data;
+    let (metrics, bitmap) = fonts[glyph.font_index].rasterize_config(glyph.key);
+    if metrics.width == 0 || metrics.height == 0 {
+        return;
+    }
+
+    // Anything left of or above the image is cut off
+    let start = x.max(0) as u32;
+    let skipped = x.min(0).unsigned_abs() as usize;
+
+    for (row, y) in bitmap.chunks_exact(metrics.width).zip(y..) {
+        let (Ok(y), Some(row)) = (u32::try_from(y), row.get(skipped..)) else {
+            continue;
+        };
+
+        let pixels = image.row_range_mut(start..start + row.len() as u32, y);
+        for (pixel, &value) in pixels.iter_mut().zip(row) {
+            if value != 0 {
+                *pixel = pixel.overlay_with_alpha(fill, overlay, value);
+            }
+        }
+    }
+}
+
 fn render_layout<P: Pixel>(
     image: &mut ImageViewMut<'_, P>,
     fonts: &[&fontdue::Font],
@@ -283,30 +318,7 @@ fn render_layout<P: Pixel>(
     let lines = unsafe { layout.lines().unwrap_unchecked() };
     for line in lines {
         for glyph in &glyphs[line.glyph_start..=line.glyph_end] {
-            let (fill, overlay) = glyph.user_data;
-            let font = fonts[glyph.font_index];
-            let (metrics, bitmap) = font.rasterize_config(glyph.key);
-
-            if metrics.width == 0 || glyph.char_data.is_whitespace() || metrics.height == 0 {
-                continue;
-            }
-
-            for (row, y) in bitmap.chunks_exact(metrics.width).zip(glyph.y as i32..) {
-                for (value, x) in row.iter().zip(glyph.x as i32..) {
-                    let (x, y) = if x < 0 || y < 0 {
-                        continue;
-                    } else {
-                        (x as u32, y as u32)
-                    };
-
-                    let value = *value;
-                    if value == 0 {
-                        continue;
-                    }
-
-                    image.overlay_pixel_with_alpha(x, y, fill, overlay, value);
-                }
-            }
+            render_glyph(image, fonts, glyph, (glyph.x as i32, glyph.y as i32));
         }
     }
 }
@@ -332,33 +344,8 @@ fn render_layout_with_alignment<P: Pixel>(
         let ox = ((max_width - width) as f32).mul_add(fx, ox);
 
         for glyph in &glyphs[line.glyph_start..=line.glyph_end] {
-            let (fill, overlay) = glyph.user_data;
-            let font = fonts[glyph.font_index];
-            let (metrics, bitmap) = font.rasterize_config(glyph.key);
-
-            if metrics.width == 0 || glyph.char_data.is_whitespace() || metrics.height == 0 {
-                continue;
-            }
-
-            let x = (glyph.x + ox) as i32;
-            let y = (glyph.y + oy) as i32;
-
-            for (row, y) in bitmap.chunks_exact(metrics.width).zip(y..) {
-                for (value, x) in row.iter().zip(x..) {
-                    let (x, y) = if x < 0 || y < 0 {
-                        continue;
-                    } else {
-                        (x as u32, y as u32)
-                    };
-
-                    let value = *value;
-                    if value == 0 {
-                        continue;
-                    }
-
-                    image.overlay_pixel_with_alpha(x, y, fill, overlay, value);
-                }
-            }
+            let position = ((glyph.x + ox) as i32, (glyph.y + oy) as i32);
+            render_glyph(image, fonts, glyph, position);
         }
     }
 }
