@@ -59,7 +59,7 @@ impl<P: Pixel, W: Write> GifEncoder<P, W> {
     /// color tables are RGB triples, so palette colors are normalized to RGB.
     fn palette_frame_parts(image: ImageView<'_, P>) -> (Vec<u8>, Vec<u8>) {
         let palette = image.palette().expect("paletted image without palette?");
-        let indices: Vec<u8> = image.data().iter().flat_map(P::as_bytes).collect();
+        let indices = image.bytes().into_owned();
 
         let extent = indices.iter().copied().max().map_or(0, usize::from) + 1;
         let palette = &palette[..extent.min(palette.len())];
@@ -84,11 +84,7 @@ impl<P: Pixel, W: Write> GifEncoder<P, W> {
                     .collect::<Vec<_>>()
             }};
             () => {{
-                image
-                    .data()
-                    .iter()
-                    .flat_map(|p| p.as_bytes())
-                    .collect::<Vec<_>>()
+                image.bytes()
             }};
         }
 
@@ -110,7 +106,7 @@ impl<P: Pixel, W: Write> GifEncoder<P, W> {
 
         Ok(match (image.pixel(0, 0).color_type(), P::BIT_DEPTH) {
             (ColorType::Rgb, 8) => rgb!(data!()),
-            (ColorType::Rgba, 8) => rgba!(data!()),
+            (ColorType::Rgba, 8) => rgba!(data!().into_owned()),
             (ColorType::Luma, 1 | 8) => rgb!(data!(crate::Rgb)),
             (ColorType::LumaA, 1 | 8) => rgba!(data!(Rgba)),
             (ColorType::PaletteRgb, 8) => {

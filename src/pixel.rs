@@ -182,6 +182,18 @@ pub trait Pixel: Copy + Clone + Debug + Default + PartialEq + Eq + Hash + MaybeS
     /// Turns this pixel into bytes.
     fn as_bytes(&self) -> Self::Data;
 
+    /// Returns the bytes of multiple pixels, which are the same as calling [`Self::as_bytes`] on each
+    /// of them. This only copies them if the pixels are not already stored as such.
+    #[must_use]
+    fn slice_as_bytes(pixels: &[Self]) -> Cow<'_, [u8]> {
+        let size = pixels.first().map_or(0, |p| p.as_bytes().as_ref().len());
+        let mut bytes = Vec::with_capacity(pixels.len() * size);
+        for pixel in pixels {
+            bytes.extend_from_slice(pixel.as_bytes().as_ref());
+        }
+        Cow::Owned(bytes)
+    }
+
     /// Merges this pixel with the given overlay pixel, taking into account alpha.
     #[must_use]
     #[inline]
@@ -260,6 +272,27 @@ pub trait Alpha: Pixel {
     /// Clones this pixel with the given alpha value.
     #[must_use]
     fn with_alpha(self, alpha: u8) -> Self;
+}
+
+/// Implements [`Pixel::slice_as_bytes`] without copying the pixels.
+///
+/// This must only be used for types that are `repr(C)` or `repr(transparent)`, and only contain `u8`s
+/// in the same order as they are returned by [`Pixel::as_bytes`].
+macro_rules! impl_slice_as_bytes {
+    () => {
+        #[inline]
+        fn slice_as_bytes(pixels: &[Self]) -> Cow<'_, [u8]> {
+            const {
+                assert!(size_of::<Self>() == size_of::<Self::Data>() && align_of::<Self>() == 1);
+            }
+
+            // SAFETY: this type only contains `u8`s and has a defined layout without any padding, as
+            // checked above. All of the bytes are initialized, and the lifetime is the same.
+            Cow::Borrowed(unsafe {
+                std::slice::from_raw_parts(pixels.as_ptr().cast(), size_of_val(pixels))
+            })
+        }
+    };
 }
 
 /// A pixel type that does and stores nothing. This pixel type is useless and will behave weirdly
@@ -660,6 +693,7 @@ macro_rules! propagate_data {
 /// This can be thought of as the "unit channel" as this represents only
 /// a single channel in which other pixel types can be composed of.
 #[derive(Copy, Clone, Debug, Default, PartialEq, Eq, Hash)]
+#[repr(transparent)] // `slice_as_bytes` relies on this
 pub struct Luma(
     /// The luminance value of the pixel, between 0 and 255.
     pub u8,
@@ -707,6 +741,8 @@ impl Pixel for Luma {
     fn from_bytes(bytes: &[u8]) -> Self {
         Self(bytes[0])
     }
+
+    impl_slice_as_bytes!();
 
     #[inline]
     fn as_bytes(&self) -> Self::Data {
@@ -778,6 +814,7 @@ impl Luma {
 
 /// Represents an RGB pixel.
 #[derive(Copy, Clone, Debug, Default, PartialEq, Eq, Hash)]
+#[repr(C)] // `slice_as_bytes` relies on this
 pub struct Rgb {
     /// The red component of the pixel.
     pub r: u8,
@@ -848,6 +885,8 @@ impl Pixel for Rgb {
             b: bytes[2],
         }
     }
+
+    impl_slice_as_bytes!();
 
     #[inline]
     fn as_bytes(&self) -> Self::Data {
@@ -1007,6 +1046,7 @@ impl Rgb {
 
 /// Represents an RGBA pixel.
 #[derive(Copy, Clone, Debug, Default, PartialEq, Eq, Hash)]
+#[repr(C)] // `slice_as_bytes` relies on this
 pub struct Rgba {
     /// The red component of the pixel.
     pub r: u8,
@@ -1101,6 +1141,8 @@ impl Pixel for Rgba {
             a: bytes[3],
         }
     }
+
+    impl_slice_as_bytes!();
 
     #[inline]
     fn as_bytes(&self) -> Self::Data {
@@ -2022,6 +2064,8 @@ impl<C: TrueColor> Pixel for Paletted8<C> {
     fn from_bytes(bytes: &[u8]) -> Self {
         Self::new(bytes[0])
     }
+
+    impl_slice_as_bytes!();
 
     #[inline]
     fn as_bytes(&self) -> Self::Data {

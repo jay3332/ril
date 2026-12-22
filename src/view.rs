@@ -235,6 +235,15 @@ impl<'img, P: Pixel> ImageView<'img, P> {
         Cow::Owned(data)
     }
 
+    /// Returns the bytes of all pixels in this view, which are only copied if they have to be.
+    #[allow(dead_code)] // only used by encoders
+    pub(crate) fn bytes(&self) -> Cow<'img, [u8]> {
+        match self.data() {
+            Cow::Borrowed(data) => P::slice_as_bytes(data),
+            Cow::Owned(data) => Cow::Owned(P::slice_as_bytes(&data).into_owned()),
+        }
+    }
+
     /// Returns a view of a part of this view, but only if it is not empty and entirely inside of
     /// this view.
     ///

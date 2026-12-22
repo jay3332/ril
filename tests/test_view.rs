@@ -232,5 +232,25 @@ fn test_resizing_views() {
         assert_eq!(resized.dimensions(), (20, 5));
         let expected = view.to_image().resized(20, 5, algorithm);
         assert_eq!(resized.data(), expected.data());
+
+        let transparent = image.clone().convert::<Rgba>();
+        let resized = transparent.view(3, 1, 12, 9).resized(20, 5, algorithm);
+        assert_eq!(resized.data(), expected.convert::<Rgba>().data());
     }
+}
+
+#[test]
+fn test_pixel_slices_as_bytes() {
+    fn check<P: Pixel>(pixels: &[P]) {
+        let expected = pixels.iter().flat_map(P::as_bytes).collect::<Vec<_>>();
+        assert_eq!(*P::slice_as_bytes(pixels), expected);
+        assert!(P::slice_as_bytes(&[]).is_empty());
+    }
+
+    check(&[Luma::new(1), Luma::new(200)]);
+    check(&[Rgb::new(1, 2, 3), Rgb::new(4, 5, 6)]);
+    check(&[Rgba::new(1, 2, 3, 4), Rgba::new(5, 6, 7, 8)]);
+    check(&[Paletted8::<Rgb>::new(7), Paletted8::new(9)]);
+    check(&[BitPixel::on(), BitPixel::off()]);
+    check(&[Dynamic::Luma(Luma::new(1)), Dynamic::Rgb(Rgb::new(2, 3, 4))]);
 }

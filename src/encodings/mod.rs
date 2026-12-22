@@ -9,9 +9,8 @@ pub mod png;
 #[cfg(feature = "webp")]
 pub mod webp;
 
-/// Represents an arbitrary color type. Note that this does not store the bit-depth or the type used
-/// to store the value of each channel, although it can specify the number of channels.
-/// Returns the pixels of an image as bytes, converting each one with `convert`.
+/// Returns the pixels of an image as bytes, converting each one with `convert` unless they are already
+/// made up of the same channels.
 ///
 /// The pixels of paletted images are only indices, so those are looked up in the palette first and
 /// `convert_color` is used instead.
@@ -20,10 +19,25 @@ fn color_bytes<P: crate::Pixel, const N: usize>(
     image: crate::ImageView<'_, P>,
     convert: impl Fn(&P) -> [u8; N],
     convert_color: impl Fn(&P::Color) -> [u8; N],
-) -> crate::Result<Vec<u8>> {
+) -> crate::Result<std::borrow::Cow<'_, [u8]>> {
     let pixels = image.data();
     if !P::COLOR_TYPE.is_paletted() {
-        return Ok(pixels.iter().flat_map(convert).collect());
+        let is_same = matches!(
+            (P::COLOR_TYPE, N),
+            (ColorType::Rgb, 3) | (ColorType::Rgba, 4)
+        );
+        if is_same && P::BIT_DEPTH == 8 {
+            let bytes = image.bytes();
+            // Encoders written in C rely on this being correct
+            assert_eq!(bytes.len(), pixels.len() * N, "invalid amount of bytes");
+            return Ok(bytes);
+        }
+
+        let mut out = Vec::with_capacity(pixels.len() * N);
+        for pixel in &*pixels {
+            out.extend_from_slice(&convert(pixel));
+        }
+        return Ok(out.into());
     }
 
     let palette = image
@@ -42,7 +56,7 @@ fn color_bytes<P: crate::Pixel, const N: usize>(
                 .ok_or(crate::Error::InvalidPaletteIndex)?,
         );
     }
-    Ok(out)
+    Ok(out.into())
 }
 
 /// Converts an image dimension or offset for formats which store them as 16-bit integers.
@@ -56,6 +70,8 @@ fn dimension_to_u16(value: u32, format: &str) -> crate::Result<u16> {
     })
 }
 
+/// Represents an arbitrary color type. Note that this does not store the bit-depth or the type used
+/// to store the value of each channel, although it can specify the number of channels.
 #[derive(Copy, Clone, Debug, PartialEq, Eq, Hash)]
 pub enum ColorType {
     /// A single-channel pixel that holds one value, typically representing luminance. Typically
