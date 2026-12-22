@@ -295,6 +295,19 @@ impl<P: Pixel, W: Write> Encoder<P, W> for WebPMuxEncoder<P, W> {
 
 /// Decodes a single WebP bitstream.
 fn decode_image<P: Pixel>(data: &[u8]) -> crate::Result<Image<P>> {
+    use crate::codec::webp::{decode_image, Container};
+    let container = Container::new(data).map_err(|e| Error::DecodingError(e.to_string()))?;
+    if true {
+        let image = decode_image(data, &container.frames[0].parts)
+            .map_err(|e| Error::DecodingError(e.to_string()))?;
+        let color_type = if image.has_alpha {
+            ColorType::Rgba
+        } else {
+            ColorType::Rgb
+        };
+        let pixels = crate::pixel::pixels_from_vec(color_type, 8, image.data)?;
+        return Image::from_decoded(image.width, image.height, pixels, ImageFormat::WebP, None);
+    }
     let (mut width, mut height) = (0, 0);
 
     // SAFETY: on success, libwebp returns a buffer of `width * height` RGBA pixels, which has to be

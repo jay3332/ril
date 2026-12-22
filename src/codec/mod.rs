@@ -13,7 +13,7 @@
     clippy::similar_names
 )]
 
-#[cfg(feature = "png")]
+#[cfg(any(feature = "png", feature = "webp"))]
 pub mod bits;
 #[cfg(feature = "png")]
 pub mod checksum;
@@ -21,7 +21,7 @@ pub mod checksum;
 pub mod deflate;
 #[cfg(feature = "gif")]
 pub mod gif;
-#[cfg(feature = "png")]
+#[cfg(any(feature = "png", feature = "webp"))]
 pub mod huffman;
 #[cfg(feature = "png")]
 pub mod inflate;
@@ -31,10 +31,12 @@ pub mod jpeg;
 pub mod lzw;
 #[cfg(feature = "png")]
 pub mod png;
-#[cfg(any(feature = "png", feature = "jpeg"))]
+#[cfg(any(feature = "png", feature = "jpeg", feature = "webp"))]
 pub mod simd;
 #[cfg(feature = "png")]
 pub mod unfilter;
+#[cfg(feature = "webp")]
+pub mod webp;
 
 /// The reason why data could not be decoded.
 pub type DecodeResult<T> = Result<T, &'static str>;
