@@ -102,3 +102,22 @@ fn test_gif_rejects_oversized_images() {
 
     assert!(matches!(result, Err(ril::Error::EncodingError(_))));
 }
+
+#[test]
+fn test_few_colors_are_lossless() -> ril::Result<()> {
+    let transparent = Rgba::new(3, 2, 1, 0);
+    let image = Image::from_fn(40, 30, |x, y| {
+        if (x + y) % 9 == 0 {
+            transparent
+        } else {
+            Rgba::new((x * 6) as u8, 255 - (y / 6) as u8, 0, 255)
+        }
+    });
+
+    let mut bytes = Vec::new();
+    image.encode(ImageFormat::Gif, &mut bytes)?;
+    let decoded = Image::<Rgba>::from_bytes(ImageFormat::Gif, &bytes)?;
+    assert_eq!(decoded.data(), image.data());
+
+    Ok(())
+}
