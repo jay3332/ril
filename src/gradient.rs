@@ -2,11 +2,11 @@
 
 #![allow(clippy::cast_lossless, clippy::cast_precision_loss)]
 
-use crate::fill::{BoundingBox, Fill, IntoFill};
-use crate::{Pixel, Rgba};
+use crate::fill::{plot_each, BoundingBox, Fill, IntoFill};
+use crate::{ImageViewMut, OverlayMode, Pixel, Rgba};
 
 pub use colorgrad::{BlendMode, Interpolation};
-use std::marker::PhantomData;
+use std::{array, ops::Range, sync::OnceLock};
 
 /// Checks if the gradient is safe to call [`normalize_positions`].
 fn check_positions<P: Pixel>(colors: &[(P, f64)]) {
@@ -80,7 +80,7 @@ fn into_colorgrad<P: Pixel>(
     mut colors: Vec<(P, f64)>,
     interpolation: Interpolation,
     blend_mode: BlendMode,
-) -> colorgrad::CustomGradient {
+) -> (colorgrad::CustomGradient, Vec<f64>) {
     check_positions(&colors);
     // SAFETY: The preconditions are met.
     unsafe { normalize_positions(&mut colors) };
@@ -104,7 +104,182 @@ fn into_colorgrad<P: Pixel>(
         .interpolation(interpolation)
         .mode(blend_mode);
 
-    gradient
+    (gradient, positions)
+}
+
+/// Computes the colors of a gradient.
+///
+/// Computing a color is slow, so for larger areas the gradient is split into small bins. Whenever
+/// both ends of a bin have the same color, that color can be used for everything in between. For all
+/// other bins, and those where the gradient changes direction, the color is still computed so that
+/// the result is the same. This is skipped if the gradient does not have to be exact, where every bin
+/// has a single color.
+#[derive(Debug)]
+struct Colors<P: Pixel> {
+    gradient: colorgrad::Gradient,
+    // `colorgrad::Gradient` doesn't implement `Clone`, but it can be built again
+    source: colorgrad::CustomGradient,
+    positions: Vec<f64>,
+    exact: bool,
+    bin_count: usize,
+    bins: OnceLock<Vec<Option<P>>>,
+}
+
+impl<P: Pixel> Colors<P> {
+    fn new(
+        colors: Vec<(P, f64)>,
+        interpolation: Interpolation,
+        blend_mode: BlendMode,
+        exact: bool,
+    ) -> Self {
+        let (source, positions) = into_colorgrad(colors, interpolation, blend_mode);
+        Self {
+            gradient: source.build().expect("invalid gradient"),
+            source,
+            positions,
+            exact,
+            bin_count: 0,
+            bins: OnceLock::new(),
+        }
+    }
+
+    /// Prepares for filling the given area, which determines how many bins are worth creating.
+    fn set_area(&mut self, (x1, y1, x2, y2): BoundingBox<u32>) {
+        // Smaller bins are less likely to need their colors to be computed exactly
+        let (min, max) = if self.exact {
+            (512, 16384)
+        } else {
+            (256, 4096)
+        };
+
+        let bin_count = ((x2 - x1) as usize * (y2 - y1) as usize / 16).min(max);
+        self.bin_count = if bin_count < min { 0 } else { bin_count };
+        self.bins = OnceLock::new();
+    }
+
+    fn compute(&self, t: f64) -> P {
+        let color = self.gradient.at(t).to_rgba8();
+        P::from_raw_parts(crate::ColorType::Rgba, 8, &color).unwrap()
+    }
+
+    fn compute_bins(&self) -> Vec<Option<P>> {
+        let (start, end) = self.gradient.domain();
+        let size = (end - start) / self.bin_count as f64;
+        if !self.exact {
+            // The color in the middle of a bin is the closest one to all others
+            return (0..self.bin_count)
+                .map(|i| Some(self.compute(size.mul_add(i as f64 + 0.5, start))))
+                .collect();
+        }
+
+        let mut last = self.compute(start);
+        let mut bins = (1..=self.bin_count)
+            .map(|i| {
+                let next = self.compute(size.mul_add(i as f64, start));
+                let previous = std::mem::replace(&mut last, next);
+                (previous == next).then_some(next)
+            })
+            .collect::<Vec<_>>();
+
+        // The first and last position are the ends of the gradient
+        for position in self.positions.iter().skip(1).rev().skip(1) {
+            let bin = self.bin(*position);
+            // Rounding could place the position in the next or previous bin
+            bins[bin.saturating_sub(1)..(bin + 2).min(self.bin_count)].fill(None);
+        }
+        bins
+    }
+
+    /// Returns the index of the bin for the given position. Anything before the start or after the
+    /// end has the same color as the first or last bin.
+    #[inline]
+    fn bin(&self, t: f64) -> usize {
+        let (start, end) = self.gradient.domain();
+        let bin = (t - start) / (end - start) * self.bin_count as f64;
+        (bin as usize).min(self.bin_count - 1)
+    }
+
+    #[inline]
+    fn at(&self, t: f64) -> P {
+        if self.bin_count == 0 {
+            return self.compute(t);
+        }
+
+        let bins = self.bins.get_or_init(|| self.compute_bins());
+        bins[self.bin(t)].unwrap_or_else(|| self.compute(t))
+    }
+
+    /// Whether [`Self::plot_nearest`] can be used.
+    const fn is_nearest(&self) -> bool {
+        !self.exact && self.bin_count > 0
+    }
+
+    /// Plots a row of pixels using the closest known colors. The function takes an x coordinate and
+    /// returns the position in the gradient, which should be simple enough to be vectorized.
+    #[allow(clippy::suboptimal_flops)] // `mul_add` is a function call if the target has no FMA
+    fn plot_nearest(
+        &self,
+        image: &mut ImageViewMut<'_, P>,
+        x: Range<u32>,
+        y: u32,
+        mode: OverlayMode,
+        position: impl Fn(f32) -> f32,
+    ) {
+        const BLOCK: usize = 16;
+
+        let bins = self.bins.get_or_init(|| self.compute_bins());
+        let (start, end) = self.gradient.domain();
+        let scale = (bins.len() as f64 / (end - start)) as f32;
+        let (start, last) = (start as f32, (bins.len() - 1) as f32);
+
+        let row = image.row_range_mut(x.clone(), y);
+        for (pixels, x) in row.chunks_mut(BLOCK).zip(x.step_by(BLOCK)) {
+            let positions: [f32; BLOCK] = array::from_fn(|i| {
+                let bin = (position((x + i as u32) as f32) - start) * scale;
+                bin.max(0.0).min(last)
+            });
+            let colors = positions.map(|bin| bins[bin as usize].unwrap_or_default());
+            P::overlay_row(pixels, &colors[..pixels.len()], mode);
+        }
+    }
+}
+
+/// Approximates [`f32::atan2`] with an error of less than 0.0002 radians. Unlike the exact function,
+/// this can be vectorized.
+#[allow(clippy::suboptimal_flops)] // `mul_add` is a function call if the target has no FMA
+fn approximate_atan2(y: f32, x: f32) -> f32 {
+    use std::f32::consts::{FRAC_PI_2, PI};
+
+    let (x_abs, y_abs) = (x.abs(), y.abs());
+    let ratio = x_abs.min(y_abs) / x_abs.max(y_abs).max(f32::MIN_POSITIVE);
+    let square = ratio * ratio;
+    let angle =
+        ((-0.046_496_475 * square + 0.159_314_22) * square - 0.327_622_76) * square * ratio + ratio;
+
+    let angle = if y_abs > x_abs {
+        FRAC_PI_2 - angle
+    } else {
+        angle
+    };
+    let angle = if x < 0.0 { PI - angle } else { angle };
+    if y < 0.0 {
+        -angle
+    } else {
+        angle
+    }
+}
+
+impl<P: Pixel> Clone for Colors<P> {
+    fn clone(&self) -> Self {
+        Self {
+            gradient: self.source.build().unwrap(),
+            source: self.source.clone(),
+            positions: self.positions.clone(),
+            exact: self.exact,
+            bin_count: self.bin_count,
+            bins: self.bins.clone(),
+        }
+    }
 }
 
 /// A linear gradient.
@@ -150,6 +325,9 @@ pub struct LinearGradient<P: Pixel> {
     /// [`BlendMode::LinearRgb`]. If the gradient looks off or some colors are weirdly balanced,
     /// trying different blend modes here could help.
     pub blend_mode: BlendMode,
+    /// Whether every pixel has exactly the color it should have, which is the default. See
+    /// [`with_exact`][Self::with_exact] for more information.
+    pub exact: bool,
 }
 
 impl<P: Pixel> Default for LinearGradient<P> {
@@ -159,6 +337,7 @@ impl<P: Pixel> Default for LinearGradient<P> {
             colors: Vec::new(),
             interpolation: Interpolation::Linear,
             blend_mode: BlendMode::LinearRgb,
+            exact: true,
         }
     }
 }
@@ -176,6 +355,31 @@ macro_rules! gradient_methods {
         #[must_use]
         pub const fn with_blend_mode(mut self, blend_mode: BlendMode) -> Self {
             self.blend_mode = blend_mode;
+            self
+        }
+
+        /// Sets whether every pixel should have exactly the color it should have, which is the
+        /// default.
+        ///
+        /// Disabling this makes larger gradients multiple times faster to draw, by reusing a limited
+        /// amount of colors rather than computing the color of each pixel. The difference is usually
+        /// not visible: channels tend to be off by 1 for large areas and by up to 5 for small ones,
+        /// and hard edges between two colors can move by about a pixel.
+        ///
+        /// Small areas are always exact, since reusing colors would not be faster.
+        ///
+        /// # Example
+        /// ```
+        /// # use ril::prelude::*;
+        /// let gradient = LinearGradient::new()
+        ///     .with_colors([Rgb::new(255, 0, 0), Rgb::new(0, 0, 255)])
+        ///     .with_exact(false);
+        ///
+        /// let image = Image::from_fill(1920, 1080, gradient);
+        /// ```
+        #[must_use]
+        pub const fn with_exact(mut self, exact: bool) -> Self {
+            self.exact = exact;
             self
         }
 
@@ -341,7 +545,7 @@ impl<P: Pixel> IntoFill for LinearGradient<P> {
     fn into_fill(mut self) -> Self::Fill {
         self.angle = self.angle.rem_euclid(std::f64::consts::TAU);
         let (ty, tx) = self.angle.sin_cos();
-        let clone_gradient = into_colorgrad(self.colors, self.interpolation, self.blend_mode);
+        let colors = Colors::new(self.colors, self.interpolation, self.blend_mode, self.exact);
 
         LinearGradientFill {
             x: 0.0,
@@ -352,14 +556,12 @@ impl<P: Pixel> IntoFill for LinearGradient<P> {
             height: 0.0,
             half_width: 0.0,
             half_height: 0.0,
-            gradient: clone_gradient.build().expect("invalid gradient"),
-            clone_gradient,
-            _marker: PhantomData,
+            colors,
         }
     }
 }
 
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub struct LinearGradientFill<P: Pixel> {
     x: f64,
     y: f64,
@@ -369,31 +571,14 @@ pub struct LinearGradientFill<P: Pixel> {
     height: f64,
     half_width: f64,
     half_height: f64,
-    pub(crate) gradient: colorgrad::Gradient,
-    clone_gradient: colorgrad::CustomGradient,
-    _marker: PhantomData<P>,
-}
-
-macro_rules! gradient_clone {
-    ($self:ident: $($items:ident),+) => {{
-        Self {
-            $($items: $self.$items,)+
-            gradient: $self.clone_gradient.build().unwrap(),
-            clone_gradient: $self.clone_gradient.clone(),
-            _marker: PhantomData,
-        }
-    }};
-}
-
-// We can't derive `Clone` because `colorgrad::Gradient` doesn't implement `Clone`.
-impl<P: Pixel> Clone for LinearGradientFill<P> {
-    fn clone(&self) -> Self {
-        gradient_clone!(self: x, y, tx, ty, width, height, half_width, half_height)
-    }
+    colors: Colors<P>,
 }
 
 impl<P: Pixel> Fill<P> for LinearGradientFill<P> {
-    fn set_bounding_box(&mut self, (x1, y1, x2, y2): BoundingBox<u32>) {
+    fn set_bounding_box(&mut self, bounding_box: BoundingBox<u32>) {
+        let (x1, y1, x2, y2) = bounding_box;
+        self.colors.set_area(bounding_box);
+
         let width = (x2 - x1) as f64;
         let height = (y2 - y1) as f64;
 
@@ -417,8 +602,24 @@ impl<P: Pixel> Fill<P> for LinearGradientFill<P> {
         let t = scale(x, self.width).mul_add(self.tx, scale(y, self.height) * self.ty);
 
         // Get the color from the gradient.
-        let color = self.gradient.at(0.5 + t).to_rgba8();
-        P::from_raw_parts(crate::ColorType::Rgba, 8, &color).unwrap()
+        self.colors.at(0.5 + t)
+    }
+
+    #[allow(clippy::suboptimal_flops)] // `mul_add` is a function call if the target has no FMA
+    fn plot_row(&self, image: &mut ImageViewMut<'_, P>, x: Range<u32>, y: u32, mode: OverlayMode) {
+        if !self.colors.is_nearest() {
+            plot_each(self, image, x, y, mode);
+            return;
+        }
+
+        // The position only changes by a constant amount for each pixel
+        let step = self.tx / self.width;
+        let offset = 0.5 - step * (self.x + self.half_width)
+            + self.ty * (y as f64 - self.half_height - self.y) / self.height;
+        let (step, offset) = (step as f32, offset as f32);
+
+        self.colors
+            .plot_nearest(image, x, y, mode, |x| step * x + offset);
     }
 }
 
@@ -488,6 +689,9 @@ pub struct RadialGradient<P: Pixel> {
     /// [`BlendMode::LinearRgb`]. If the gradient looks off or some colors are weirdly balanced,
     /// trying different blend modes here could help.
     pub blend_mode: BlendMode,
+    /// Whether every pixel has exactly the color it should have, which is the default. See
+    /// [`with_exact`][Self::with_exact] for more information.
+    pub exact: bool,
 }
 
 impl<P: Pixel> Default for RadialGradient<P> {
@@ -498,6 +702,7 @@ impl<P: Pixel> Default for RadialGradient<P> {
             colors: Vec::new(),
             interpolation: Interpolation::Linear,
             blend_mode: BlendMode::LinearRgb,
+            exact: true,
         }
     }
 }
@@ -534,7 +739,7 @@ impl<P: Pixel> IntoFill for RadialGradient<P> {
     type Fill = RadialGradientFill<Self::Pixel>;
 
     fn into_fill(self) -> Self::Fill {
-        let clone_gradient = into_colorgrad(self.colors, self.interpolation, self.blend_mode);
+        let colors = Colors::new(self.colors, self.interpolation, self.blend_mode, self.exact);
         let (cx, cy) = match self.position {
             GradientPosition::Absolute(x, y) => (x as f64, y as f64),
             GradientPosition::Relative(..) => (0.0, 0.0),
@@ -547,13 +752,12 @@ impl<P: Pixel> IntoFill for RadialGradient<P> {
             ratio: 0.0,
             position: self.position,
             cover: self.cover,
-            gradient: clone_gradient.build().expect("invalid gradient"),
-            clone_gradient,
-            _marker: PhantomData,
+            colors,
         }
     }
 }
 
+#[derive(Clone)]
 pub struct RadialGradientFill<P: Pixel> {
     cx: f64,
     cy: f64,
@@ -561,20 +765,14 @@ pub struct RadialGradientFill<P: Pixel> {
     ratio: f64,
     position: GradientPosition,
     cover: RadialGradientCover,
-    pub(crate) gradient: colorgrad::Gradient,
-    clone_gradient: colorgrad::CustomGradient,
-    _marker: PhantomData<P>,
-}
-
-// We can't derive `Clone` because `colorgrad::Gradient` doesn't implement `Clone`.
-impl<P: Pixel> Clone for RadialGradientFill<P> {
-    fn clone(&self) -> Self {
-        gradient_clone!(self: cx, cy, dist, ratio, position, cover)
-    }
+    colors: Colors<P>,
 }
 
 impl<P: Pixel> Fill<P> for RadialGradientFill<P> {
-    fn set_bounding_box(&mut self, (x1, y1, x2, y2): BoundingBox<u32>) {
+    fn set_bounding_box(&mut self, bounding_box: BoundingBox<u32>) {
+        let (x1, y1, x2, y2) = bounding_box;
+        self.colors.set_area(bounding_box);
+
         let width = (x2 - x1) as f64;
         let height = (y2 - y1) as f64;
 
@@ -620,8 +818,33 @@ impl<P: Pixel> Fill<P> for RadialGradientFill<P> {
         };
 
         // Get the color from the gradient
-        let color = self.gradient.at(dist / self.dist).to_rgba8();
-        P::from_raw_parts(crate::ColorType::Rgba, 8, &color).unwrap()
+        self.colors.at(dist / self.dist)
+    }
+
+    #[allow(clippy::suboptimal_flops)] // `mul_add` is a function call if the target has no FMA
+    fn plot_row(&self, image: &mut ImageViewMut<'_, P>, x: Range<u32>, y: u32, mode: OverlayMode) {
+        if !self.colors.is_nearest() {
+            plot_each(self, image, x, y, mode);
+            return;
+        }
+
+        // Stretched gradients are scaled down along the longer axis
+        let (scale_x, scale_y) = match self.cover {
+            RadialGradientCover::Stretch if self.ratio < 1.0 => (self.ratio, 1.0),
+            RadialGradientCover::Stretch => (1.0, self.ratio.recip()),
+            _ => (1.0, 1.0),
+        };
+        let dy = (y as f64 - self.cy) * scale_y / self.dist;
+        let (cx, scale_x, dy2) = (
+            self.cx as f32,
+            (scale_x / self.dist) as f32,
+            (dy * dy) as f32,
+        );
+
+        self.colors.plot_nearest(image, x, y, mode, |x| {
+            let dx = (x - cx) * scale_x;
+            (dx * dx + dy2).sqrt()
+        });
     }
 }
 
@@ -656,6 +879,9 @@ pub struct ConicGradient<P: Pixel> {
     /// [`BlendMode::LinearRgb`]. If the gradient looks off or some colors are weirdly balanced,
     /// trying different blend modes here could help.
     pub blend_mode: BlendMode,
+    /// Whether every pixel has exactly the color it should have, which is the default. See
+    /// [`with_exact`][Self::with_exact] for more information.
+    pub exact: bool,
 }
 
 impl<P: Pixel> Default for ConicGradient<P> {
@@ -666,6 +892,7 @@ impl<P: Pixel> Default for ConicGradient<P> {
             colors: Vec::new(),
             interpolation: Interpolation::Linear,
             blend_mode: BlendMode::LinearRgb,
+            exact: true,
         }
     }
 }
@@ -714,7 +941,7 @@ impl<P: Pixel> IntoFill for ConicGradient<P> {
     type Fill = ConicGradientFill<Self::Pixel>;
 
     fn into_fill(self) -> Self::Fill {
-        let clone_gradient = into_colorgrad(self.colors, self.interpolation, self.blend_mode);
+        let colors = Colors::new(self.colors, self.interpolation, self.blend_mode, self.exact);
         let (cx, cy) = match self.position {
             GradientPosition::Absolute(x, y) => (x as f64, y as f64),
             GradientPosition::Relative(..) => (0.0, 0.0),
@@ -725,33 +952,26 @@ impl<P: Pixel> IntoFill for ConicGradient<P> {
             cy,
             angle: self.angle,
             position: self.position,
-            gradient: clone_gradient.build().expect("invalid gradient"),
-            clone_gradient,
-            _marker: PhantomData,
+            colors,
         }
     }
 }
 
 /// A conic gradient fill.
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub struct ConicGradientFill<P: Pixel> {
     cx: f64,
     cy: f64,
     angle: f64,
     position: GradientPosition,
-    gradient: colorgrad::Gradient,
-    clone_gradient: colorgrad::CustomGradient,
-    _marker: PhantomData<P>,
-}
-
-impl<P: Pixel> Clone for ConicGradientFill<P> {
-    fn clone(&self) -> Self {
-        gradient_clone!(self: cx, cy, angle, position)
-    }
+    colors: Colors<P>,
 }
 
 impl<P: Pixel> Fill<P> for ConicGradientFill<P> {
-    fn set_bounding_box(&mut self, (x1, y1, x2, y2): BoundingBox<u32>) {
+    fn set_bounding_box(&mut self, bounding_box: BoundingBox<u32>) {
+        let (x1, y1, x2, y2) = bounding_box;
+        self.colors.set_area(bounding_box);
+
         if let GradientPosition::Relative(x, y) = self.position {
             let x1 = x1 as f64;
             let y1 = y1 as f64;
@@ -766,7 +986,21 @@ impl<P: Pixel> Fill<P> for ConicGradientFill<P> {
         angle /= std::f64::consts::TAU;
 
         // Get the color from the gradient
-        let color = self.gradient.at(angle + 0.5).to_rgba8();
-        P::from_raw_parts(crate::ColorType::Rgba, 8, &color).unwrap()
+        self.colors.at(angle + 0.5)
+    }
+
+    #[allow(clippy::suboptimal_flops)] // `mul_add` is a function call if the target has no FMA
+    fn plot_row(&self, image: &mut ImageViewMut<'_, P>, x: Range<u32>, y: u32, mode: OverlayMode) {
+        if !self.colors.is_nearest() {
+            plot_each(self, image, x, y, mode);
+            return;
+        }
+
+        let (cx, dy) = (self.cx as f32, (y as f64 - self.cy) as f32);
+        let offset = 0.5 - (self.angle / std::f64::consts::TAU) as f32;
+
+        self.colors.plot_nearest(image, x, y, mode, |x| {
+            approximate_atan2(x - cx, dy) / std::f32::consts::TAU + offset
+        });
     }
 }
