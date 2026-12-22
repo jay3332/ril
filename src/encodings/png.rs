@@ -242,9 +242,10 @@ fn read_data<P: Pixel>(
             .collect::<Vec<_>>();
 
         let pal = if let Some(trns) = info.trns.as_deref() {
-            trns.iter()
-                .zip(pal)
-                .map(|(a, (r, g, b))| PaletteRepr::Rgba(r, g, b, *a))
+            // The transparency chunk may be shorter than the palette, the rest is opaque
+            pal.into_iter()
+                .zip(trns.iter().copied().chain(std::iter::repeat(255)))
+                .map(|((r, g, b), a)| PaletteRepr::Rgba(r, g, b, a))
                 .collect::<Vec<_>>()
         } else {
             pal.into_iter()

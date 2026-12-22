@@ -202,6 +202,24 @@ fn test_png_decode_small_palette_depths() -> ril::Result<()> {
 }
 
 #[test]
+fn test_png_decode_short_transparency_chunk() -> ril::Result<()> {
+    let bytes = encode_png(
+        (2, 1),
+        png::ColorType::Indexed,
+        png::BitDepth::Eight,
+        Some((&[255, 0, 0, 0, 255, 0], &[0])),
+        &[0, 1],
+    );
+    let image = Image::<Rgba>::from_bytes(ImageFormat::Png, bytes)?;
+
+    assert_eq!(
+        image.data(),
+        [Rgba::new(255, 0, 0, 0), Rgba::new(0, 255, 0, 255)]
+    );
+    Ok(())
+}
+
+#[test]
 fn test_png_decode_into_paletted_requires_a_palette() {
     let mut bytes = Vec::new();
     Image::new(2, 2, Rgb::white())
