@@ -15,6 +15,50 @@ pub struct Bytes8(uint8x8_t);
     reason = "these are only unsafe in older versions of Rust"
 )]
 impl Bytes8 {
+    /// Uses a single pixel, where it does not matter what the other bytes are.
+    #[inline(always)]
+    pub fn from_pixel(pixel: [u8; 4]) -> Self {
+        // SAFETY: NEON is always available
+        Self(unsafe { vreinterpret_u8_u32(vdup_n_u32(u32::from_le_bytes(pixel))) })
+    }
+
+    /// Returns the first pixel.
+    #[inline(always)]
+    pub fn to_pixel(self) -> [u8; 4] {
+        // SAFETY: NEON is always available
+        unsafe { vget_lane_u32::<0>(vreinterpret_u32_u8(self.0)) }.to_le_bytes()
+    }
+
+    #[inline(always)]
+    pub fn saturating_add(self, other: Self) -> Self {
+        // SAFETY: NEON is always available
+        Self(unsafe { vqadd_u8(self.0, other.0) })
+    }
+
+    #[inline(always)]
+    pub fn saturating_sub(self, other: Self) -> Self {
+        // SAFETY: NEON is always available
+        Self(unsafe { vqsub_u8(self.0, other.0) })
+    }
+
+    #[inline(always)]
+    pub fn halve(self) -> Self {
+        // SAFETY: NEON is always available
+        Self(unsafe { vshr_n_u8::<1>(self.0) })
+    }
+
+    /// Returns the pixel on the left if the ones above are more similar to each other than the ones on the
+    /// left are, or the one above otherwise.
+    #[inline(always)]
+    pub fn select_pixel(left: Self, top: Self, top_left: Self) -> Self {
+        // SAFETY: NEON is always available
+        unsafe {
+            let sum = |a, b| vpaddl_u16(vpaddl_u8(vabd_u8(a, b)));
+            let is_left = vclt_u32(sum(top.0, top_left.0), sum(left.0, top_left.0));
+            Self(vbsl_u8(vreinterpret_u8_u32(is_left), left.0, top.0))
+        }
+    }
+
     #[inline(always)]
     pub fn new(bytes: [u8; 8]) -> Self {
         // SAFETY: NEON is always available, and there are 8 bytes to read
@@ -69,6 +113,87 @@ pub struct Bytes16(uint8x16_t);
     reason = "these are only unsafe in older versions of Rust"
 )]
 impl Bytes16 {
+    #[inline(always)]
+    pub fn from_halves(first: [u8; 8], second: [u8; 8]) -> Self {
+        // SAFETY: NEON is always available
+        Self(unsafe { vcombine_u8(Bytes8::new(first).0, Bytes8::new(second).0) })
+    }
+
+    #[inline(always)]
+    pub fn to_halves(self) -> [[u8; 8]; 2] {
+        // SAFETY: both are 16 bytes that can have any value
+        unsafe { std::mem::transmute(self.0) }
+    }
+
+    #[inline(always)]
+    pub fn splat(value: u8) -> Self {
+        // SAFETY: NEON is always available
+        Self(unsafe { vdupq_n_u8(value) })
+    }
+
+    #[inline(always)]
+    pub fn saturating_add(self, other: Self) -> Self {
+        // SAFETY: NEON is always available
+        Self(unsafe { vqaddq_u8(self.0, other.0) })
+    }
+
+    #[inline(always)]
+    pub fn max(self, other: Self) -> Self {
+        // SAFETY: NEON is always available
+        Self(unsafe { vmaxq_u8(self.0, other.0) })
+    }
+
+    #[inline(always)]
+    pub fn and(self, other: Self) -> Self {
+        // SAFETY: NEON is always available
+        Self(unsafe { vandq_u8(self.0, other.0) })
+    }
+
+    #[inline(always)]
+    pub fn not(self) -> Self {
+        // SAFETY: NEON is always available
+        Self(unsafe { vmvnq_u8(self.0) })
+    }
+
+    #[inline(always)]
+    pub fn halve(self) -> Self {
+        // SAFETY: NEON is always available
+        Self(unsafe { vshrq_n_u8::<1>(self.0) })
+    }
+
+    /// Subtracts 128, so that values are between -128 and 127.
+    #[inline(always)]
+    pub fn to_signed(self) -> Signed16 {
+        // SAFETY: NEON is always available
+        Signed16(unsafe { vreinterpretq_s8_u8(veorq_u8(self.0, vdupq_n_u8(128))) })
+    }
+
+    /// Swaps the rows and columns of two blocks of 8x8 bytes, which are in the first and second half of
+    /// each row.
+    #[inline(always)]
+    pub fn transpose_halves(rows: [Self; 8]) -> [Self; 8] {
+        // SAFETY: NEON is always available
+        unsafe {
+            let [a, b, c, d, e, f, g, h] = rows.map(|row| row.0);
+            let pair = |a, b| {
+                let (a, b) = (vtrn1q_u8(a, b), vtrn2q_u8(a, b));
+                (vreinterpretq_u16_u8(a), vreinterpretq_u16_u8(b))
+            };
+            let ((a, b), (c, d), (e, f), (g, h)) = (pair(a, b), pair(c, d), pair(e, f), pair(g, h));
+            let pair = |a, b| {
+                let (a, b) = (vtrn1q_u16(a, b), vtrn2q_u16(a, b));
+                (vreinterpretq_u32_u16(a), vreinterpretq_u32_u16(b))
+            };
+            let ((a, c), (b, d), (e, g), (f, h)) = (pair(a, c), pair(b, d), pair(e, g), pair(f, h));
+            let pair = |a, b| {
+                let (a, b) = (vtrn1q_u32(a, b), vtrn2q_u32(a, b));
+                (Self(vreinterpretq_u8_u32(a)), Self(vreinterpretq_u8_u32(b)))
+            };
+            let ((a, e), (b, f), (c, g), (d, h)) = (pair(a, e), pair(b, f), pair(c, g), pair(d, h));
+            [a, b, c, d, e, f, g, h]
+        }
+    }
+
     #[inline(always)]
     pub fn new(bytes: &[u8; 16]) -> Self {
         // SAFETY: NEON is always available, and there are 16 bytes to read
@@ -149,6 +274,56 @@ impl Sum {
 pub struct Ints(int16x8_t);
 
 impl Ints {
+    #[inline(always)]
+    pub fn from_halves(first: [i16; 4], second: [i16; 4]) -> Self {
+        // SAFETY: NEON is always available, and there are 4 integers to read from both
+        Self(unsafe { vcombine_s16(vld1_s16(first.as_ptr()), vld1_s16(second.as_ptr())) })
+    }
+
+    /// Limits the result to what fits.
+    #[inline(always)]
+    pub fn saturating_add(self, other: Self) -> Self {
+        // SAFETY: NEON is always available
+        Self(unsafe { vqaddq_s16(self.0, other.0) })
+    }
+
+    /// Returns `self * FACTOR >> 16`. The factor has to be even if it does not fit into an [`i16`].
+    #[inline(always)]
+    pub fn scale<const FACTOR: i32>(self) -> Self {
+        const { assert!(FACTOR >= 0 && FACTOR < 1 << 16 && (FACTOR < 1 << 15 || FACTOR % 2 == 0)) }
+        // SAFETY: NEON is always available
+        Self(unsafe {
+            // This multiplies by twice as much as the factor
+            if FACTOR % 2 == 0 {
+                vqdmulhq_n_s16(self.0, (FACTOR / 2) as i16)
+            } else {
+                vshrq_n_s16::<1>(vqdmulhq_n_s16(self.0, FACTOR as i16))
+            }
+        })
+    }
+
+    /// Swaps the rows and columns of two blocks of 4x4 integers, which are in the first and second half of
+    /// each row.
+    #[inline(always)]
+    pub fn transpose_halves(rows: [Self; 4]) -> [Self; 4] {
+        // SAFETY: NEON is always available
+        unsafe {
+            let [a, b, c, d] = rows.map(|row| row.0);
+            let pair = |a, b| {
+                let (a, b) = (vtrn1q_s16(a, b), vtrn2q_s16(a, b));
+                (vreinterpretq_s32_s16(a), vreinterpretq_s32_s16(b))
+            };
+            let ((a, b), (c, d)) = (pair(a, b), pair(c, d));
+            let [a, b, c, d] = [
+                vtrn1q_s32(a, c),
+                vtrn1q_s32(b, d),
+                vtrn2q_s32(a, c),
+                vtrn2q_s32(b, d),
+            ];
+            [a, b, c, d].map(|row| Self(vreinterpretq_s16_s32(row)))
+        }
+    }
+
     #[inline(always)]
     pub fn new(values: &[i16; 8]) -> Self {
         // SAFETY: NEON is always available, and there are 8 values to read
@@ -384,5 +559,74 @@ pub fn nonzero_mask(rows: &[Ints; 8]) -> u64 {
         let (a, b) = (vpaddq_u8(pair(0), pair(2)), vpaddq_u8(pair(4), pair(6)));
         let sum = vpaddq_u8(a, b);
         vgetq_lane_u64::<0>(vreinterpretq_u64_u8(vpaddq_u8(sum, sum)))
+    }
+}
+
+/// 16 bytes that can be negative. Everything is limited to what fits into them.
+#[derive(Copy, Clone)]
+pub struct Signed16(int8x16_t);
+
+#[allow(
+    unused_unsafe,
+    reason = "these are only unsafe in older versions of Rust"
+)]
+impl Signed16 {
+    #[inline(always)]
+    pub fn splat(value: i8) -> Self {
+        // SAFETY: NEON is always available
+        Self(unsafe { vdupq_n_s8(value) })
+    }
+
+    /// The inverse of [`Bytes16::to_signed`].
+    #[inline(always)]
+    pub fn to_unsigned(self) -> Bytes16 {
+        // SAFETY: NEON is always available
+        Bytes16(unsafe { veorq_u8(vreinterpretq_u8_s8(self.0), vdupq_n_u8(128)) })
+    }
+
+    #[inline(always)]
+    pub fn add(self, other: Self) -> Self {
+        // SAFETY: NEON is always available
+        Self(unsafe { vqaddq_s8(self.0, other.0) })
+    }
+
+    #[inline(always)]
+    pub fn sub(self, other: Self) -> Self {
+        // SAFETY: NEON is always available
+        Self(unsafe { vqsubq_s8(self.0, other.0) })
+    }
+
+    #[inline(always)]
+    pub fn and(self, mask: Bytes16) -> Self {
+        // SAFETY: NEON is always available
+        Self(unsafe { vandq_s8(self.0, vreinterpretq_s8_u8(mask.0)) })
+    }
+
+    #[inline(always)]
+    pub fn shift_right<const N: i32>(self) -> Self {
+        // SAFETY: NEON is always available
+        Self(unsafe { vshrq_n_s8::<N>(self.0) })
+    }
+
+    /// Multiplies this by 27, 18 and 9, then divides it by 128, where 0.5 is rounded down.
+    #[inline(always)]
+    pub fn spread(self) -> [Self; 3] {
+        // SAFETY: NEON is always available
+        unsafe {
+            let nine = vdupq_n_s8(9);
+            let low = vmull_s8(vget_low_s8(self.0), vget_low_s8(nine));
+            let high = vmull_high_s8(self.0, nine);
+            let half = vdupq_n_s16(63);
+            let mut sums = (half, half);
+            let mut out = [Self(nine); 3];
+            for out in out.iter_mut().rev() {
+                sums = (vaddq_s16(sums.0, low), vaddq_s16(sums.1, high));
+                *out = Self(vcombine_s8(
+                    vshrn_n_s16::<7>(sums.0),
+                    vshrn_n_s16::<7>(sums.1),
+                ));
+            }
+            out
+        }
     }
 }

@@ -4,6 +4,45 @@
 pub struct Bytes8([u8; 8]);
 
 impl Bytes8 {
+    /// Uses a single pixel, where it does not matter what the other bytes are.
+    #[inline(always)]
+    pub fn from_pixel([r, g, b, a]: [u8; 4]) -> Self {
+        Self([r, g, b, a, 0, 0, 0, 0])
+    }
+
+    /// Returns the first pixel.
+    #[inline(always)]
+    pub fn to_pixel(self) -> [u8; 4] {
+        [self.0[0], self.0[1], self.0[2], self.0[3]]
+    }
+
+    #[inline(always)]
+    pub fn saturating_add(self, other: Self) -> Self {
+        self.zip(other, u8::saturating_add)
+    }
+
+    #[inline(always)]
+    pub fn saturating_sub(self, other: Self) -> Self {
+        self.zip(other, u8::saturating_sub)
+    }
+
+    #[inline(always)]
+    pub fn halve(self) -> Self {
+        Self(self.0.map(|value| value >> 1))
+    }
+
+    /// Returns the pixel on the left if the ones above are more similar to each other than the ones on the
+    /// left are, or the one above otherwise.
+    #[inline(always)]
+    pub fn select_pixel(left: Self, top: Self, top_left: Self) -> Self {
+        let sum = |a: Self, b: Self| (0..4).map(|i| a.0[i].abs_diff(b.0[i]) as u32).sum::<u32>();
+        if sum(top, top_left) < sum(left, top_left) {
+            left
+        } else {
+            top
+        }
+    }
+
     #[inline(always)]
     pub fn new(bytes: [u8; 8]) -> Self {
         Self(bytes)
@@ -54,6 +93,65 @@ impl Bytes8 {
 pub struct Bytes16([u8; 16]);
 
 impl Bytes16 {
+    #[inline(always)]
+    pub fn from_halves(first: [u8; 8], second: [u8; 8]) -> Self {
+        Self(std::array::from_fn(|i| {
+            if i < 8 {
+                first[i]
+            } else {
+                second[i - 8]
+            }
+        }))
+    }
+
+    #[inline(always)]
+    pub fn to_halves(self) -> [[u8; 8]; 2] {
+        std::array::from_fn(|half| std::array::from_fn(|i| self.0[half * 8 + i]))
+    }
+
+    #[inline(always)]
+    pub fn splat(value: u8) -> Self {
+        Self([value; 16])
+    }
+
+    #[inline(always)]
+    pub fn saturating_add(self, other: Self) -> Self {
+        self.zip(other, u8::saturating_add)
+    }
+
+    #[inline(always)]
+    pub fn max(self, other: Self) -> Self {
+        self.zip(other, u8::max)
+    }
+
+    #[inline(always)]
+    pub fn and(self, other: Self) -> Self {
+        self.zip(other, |a, b| a & b)
+    }
+
+    #[inline(always)]
+    pub fn not(self) -> Self {
+        Self(self.0.map(|value| !value))
+    }
+
+    #[inline(always)]
+    pub fn halve(self) -> Self {
+        Self(self.0.map(|value| value >> 1))
+    }
+
+    /// Subtracts 128, so that values are between -128 and 127.
+    #[inline(always)]
+    pub fn to_signed(self) -> Signed16 {
+        Signed16(self.0.map(|value| (value ^ 128) as i8))
+    }
+
+    /// Swaps the rows and columns of two blocks of 8x8 bytes, which are in the first and second half of
+    /// each row.
+    #[inline(always)]
+    pub fn transpose_halves(rows: [Self; 8]) -> [Self; 8] {
+        std::array::from_fn(|y| Self(std::array::from_fn(|x| rows[x % 8].0[x / 8 * 8 + y])))
+    }
+
     #[inline(always)]
     pub fn new(bytes: &[u8; 16]) -> Self {
         Self(*bytes)
@@ -127,6 +225,37 @@ impl Sum {
 pub struct Ints([i16; 8]);
 
 impl Ints {
+    #[inline(always)]
+    pub fn from_halves(first: [i16; 4], second: [i16; 4]) -> Self {
+        Self(std::array::from_fn(|i| {
+            if i < 4 {
+                first[i]
+            } else {
+                second[i - 4]
+            }
+        }))
+    }
+
+    /// Limits the result to what fits.
+    #[inline(always)]
+    pub fn saturating_add(self, other: Self) -> Self {
+        self.zip(other, i16::saturating_add)
+    }
+
+    /// Returns `self * FACTOR >> 16`. The factor has to be even if it does not fit into an [`i16`].
+    #[inline(always)]
+    pub fn scale<const FACTOR: i32>(self) -> Self {
+        const { assert!(FACTOR >= 0 && FACTOR < 1 << 16 && (FACTOR < 1 << 15 || FACTOR % 2 == 0)) }
+        Self(self.0.map(|value| (value as i32 * FACTOR >> 16) as i16))
+    }
+
+    /// Swaps the rows and columns of two blocks of 4x4 integers, which are in the first and second half of
+    /// each row.
+    #[inline(always)]
+    pub fn transpose_halves(rows: [Self; 4]) -> [Self; 4] {
+        std::array::from_fn(|y| Self(std::array::from_fn(|x| rows[x % 4].0[x / 4 * 4 + y])))
+    }
+
     #[inline(always)]
     pub fn new(values: &[i16; 8]) -> Self {
         Self(*values)
@@ -299,4 +428,56 @@ pub fn nonzero_mask(rows: &[Ints; 8]) -> u64 {
     values
         .enumerate()
         .fold(0, |mask, (i, value)| mask | u64::from(value != 0) << i)
+}
+
+/// 16 bytes that can be negative. Everything is limited to what fits into them.
+#[derive(Copy, Clone)]
+pub struct Signed16([i8; 16]);
+
+impl Signed16 {
+    #[inline(always)]
+    pub fn splat(value: i8) -> Self {
+        Self([value; 16])
+    }
+
+    /// The inverse of [`Bytes16::to_signed`].
+    #[inline(always)]
+    pub fn to_unsigned(self) -> Bytes16 {
+        Bytes16(self.0.map(|value| value as u8 ^ 128))
+    }
+
+    #[inline(always)]
+    pub fn add(self, other: Self) -> Self {
+        Self(std::array::from_fn(|i| {
+            self.0[i].saturating_add(other.0[i])
+        }))
+    }
+
+    #[inline(always)]
+    pub fn sub(self, other: Self) -> Self {
+        Self(std::array::from_fn(|i| {
+            self.0[i].saturating_sub(other.0[i])
+        }))
+    }
+
+    #[inline(always)]
+    pub fn and(self, mask: Bytes16) -> Self {
+        Self(std::array::from_fn(|i| self.0[i] & mask.0[i] as i8))
+    }
+
+    #[inline(always)]
+    pub fn shift_right<const N: i32>(self) -> Self {
+        Self(self.0.map(|value| value >> N))
+    }
+
+    /// Multiplies this by 27, 18 and 9, then divides it by 128, where 0.5 is rounded down.
+    #[inline(always)]
+    pub fn spread(self) -> [Self; 3] {
+        [27, 18, 9].map(|factor| {
+            Self(
+                self.0
+                    .map(|value| ((value as i32 * factor + 63) >> 7) as i8),
+            )
+        })
+    }
 }
