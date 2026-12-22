@@ -954,7 +954,18 @@ impl<P: Pixel> Image<P> {
     ///
     /// # Panics
     /// * The width or height of the bounding box is less than 1.
+    /// * The bounding box extends outside of the image.
     pub fn crop(&mut self, x1: u32, y1: u32, x2: u32, y2: u32) {
+        assert!(
+            x1 < x2 && y1 < y2,
+            "width and height of the crop must be at least 1"
+        );
+        assert!(
+            x2 <= self.width() && y2 <= self.height(),
+            "crop ({x1}, {y1}, {x2}, {y2}) extends outside of the image with dimensions {:?}",
+            self.dimensions(),
+        );
+
         self.data = self
             .pixels()
             .skip(y1 as usize)
