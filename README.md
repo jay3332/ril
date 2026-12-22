@@ -60,13 +60,13 @@ By the first stable release, we plan to support the following image encodings:
 
 Additionally, we also plan to support the following pixel formats:
 
-| Pixel Format                           | Current Status              |
-|----------------------------------------|-----------------------------|
-| RGB8                                   | Supported as `Rgb`          |
-| RGBA8                                  | Supported as `Rgba`         |
-| L8 (luminance/grayscale)               | Supported as `Luma`         |
-| LA8 (luminance + alpha)                | Not yet supported           |
-| 1 (single-bit pixel, equivalent to L1) | Supported as `BitPixel`     |
+| Pixel Format                           | Current Status                 |
+|----------------------------------------|--------------------------------|
+| RGB8                                   | Supported as `Rgb`             |
+| RGBA8                                  | Supported as `Rgba`            |
+| L8 (luminance/grayscale)               | Supported as `Luma`            |
+| LA8 (luminance + alpha)                | Not yet supported              |
+| 1 (single-bit pixel, equivalent to L1) | Supported as `BitPixel`        |
 | Indexed RGB8 (palette)                 | Supported as `Paletted8<Rgb>`  |
 | Indexed RGBA8 (palette)                | Supported as `Paletted8<Rgba>` |
 
@@ -176,27 +176,27 @@ Image::open("sample.png")?
 
 #### Create a new black image, open the sample image, and paste it on top of the black image:
 ```rust
-let image = Image::new(600, 600, Rgb::black());
-image.paste(100, 100, Image::open("sample.png")?);
+let mut image = Image::new(600, 600, Rgb::black());
+image.paste(100, 100, &Image::open("sample.png")?);
 image.save_inferred("sample_on_black.png")?;
 ```
 
 you can still use method chaining, but this accesses a lower level interface:
 ```rust
-let image = Image::new(600, 600, Rgb::black())
-    .with(&Paste::new(Image::open("sample.png")?).with_position(100, 100))
+Image::new(600, 600, Rgb::black())
+    .with(&Paste::new(&Image::open("sample.png")?).with_position(100, 100))
     .save_inferred("sample_on_black.png")?;
 ```
 
 #### Open an image and mask it to a circle:
 ```rust
-let image = Image::<Rgba>::open("sample.png")?;
+let mut image = Image::<Rgba>::open("sample.png")?;
 let (width, height) = image.dimensions();
 
-let ellipse = 
-    Ellipse::from_bounding_box(0, 0, width, height).with_fill(L(255));
+let ellipse =
+    Ellipse::from_bounding_box(0, 0, width, height).with_fill(Luma(255));
 
-let mask = Image::new(width, height, L(0));
+let mut mask = Image::new(width, height, Luma(0));
 mask.draw(&ellipse);
 
 image.mask_alpha(&mask);
