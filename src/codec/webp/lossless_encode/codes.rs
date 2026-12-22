@@ -387,6 +387,7 @@ fn collect(blocks: &[Block], assigned: &[u8], cache_bits: u32) -> Vec<Histogram>
     histograms
 }
 
+multiversion! {
 /// Moves every block to the group that needs the least amount of bits for it.
 fn reassign(blocks: &[Block], histograms: &[Histogram], assigned: &mut [u8]) {
     const LANES: usize = 8;
@@ -432,6 +433,7 @@ fn reassign(blocks: &[Block], histograms: &[Histogram], assigned: &mut [u8]) {
         *group = best.map_or(0, |(i, _)| i as u8);
         previous = *group;
     }
+}
 }
 
 /// Merges groups for as long as that makes everything smaller.
