@@ -281,6 +281,7 @@ pub mod sequence;
 #[cfg(feature = "text")]
 pub mod text;
 pub mod vector;
+pub mod view;
 
 macro_rules! inline_doc {
     ($($token:item)*) => {
@@ -321,6 +322,7 @@ inline_doc! {
         Font, HorizontalAnchor, TextAlign, TextLayout, TextSegment, VerticalAnchor, WrapStyle,
     };
     pub use vector::{FromVector, IntoVector, Vector};
+    pub use view::{ImageView, ImageViewMut};
 }
 
 /// The crate prelude exports. Importing this with a wildcard will import most items from RIL that
@@ -340,9 +342,9 @@ pub mod prelude {
         Alpha, Banded, BitPixel, Border, BorderPosition, ColorType, Convolution, Decoder,
         DisposalMethod, Draw, Dynamic, DynamicConvolution, DynamicSubpixel, Ellipse, Encoder,
         EncoderMetadata, Fill, Frame, FrameIterator, FromVector, Image, ImageFormat, ImageSequence,
-        IntoFill, IntoVector, Line, LoopCount, Luma, OverlayMode, PaletteMap, PaletteResolver,
-        Paletted, Paletted8, Paste, Pixel, Polygon, Rectangle, Resolved, Rgb, Rgba,
-        SingleFrameIterator, TrueColor, Vector,
+        ImageView, ImageViewMut, IntoFill, IntoVector, Line, LoopCount, Luma, OverlayMode,
+        PaletteMap, PaletteResolver, Paletted, Paletted8, Paste, Pixel, Polygon, Rectangle,
+        Resolved, Rgb, Rgba, SingleFrameIterator, TrueColor, Vector,
     };
 
     #[cfg(feature = "resize")]
