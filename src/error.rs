@@ -144,23 +144,3 @@ impl From<std::io::Error> for Error {
         Self::IoError(err)
     }
 }
-
-#[cfg(feature = "gif")]
-impl From<gif::EncodingError> for Error {
-    fn from(err: gif::EncodingError) -> Self {
-        match err {
-            gif::EncodingError::Io(err) => Self::IoError(err),
-            gif::EncodingError::Format(err) => Self::EncodingError(err.to_string()),
-        }
-    }
-}
-
-#[cfg(feature = "gif")]
-impl From<gif::DecodingError> for Error {
-    fn from(err: gif::DecodingError) -> Self {
-        match err {
-            gif::DecodingError::Io(err) => Self::IoError(err),
-            gif::DecodingError::Format(err) => Self::DecodingError(err.to_string()),
-        }
-    }
-}
