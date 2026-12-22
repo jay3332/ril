@@ -280,3 +280,18 @@ fn test_apng_zero_delay_denominator() -> ril::Result<()> {
     );
     Ok(())
 }
+
+#[test]
+fn test_apng_rejects_differing_palettes() {
+    let frame = |color| {
+        Frame::from_image(Image::<Paletted8<Rgb>>::from_paletted_pixels(
+            1,
+            vec![color],
+            [0],
+        ))
+    };
+    let sequence = ImageSequence::from_frames(vec![frame(Rgb::white()), frame(Rgb::black())]);
+    let result = sequence.encode(ImageFormat::Png, &mut Vec::new());
+
+    assert!(matches!(result, Err(ril::Error::EncodingError(_))));
+}
