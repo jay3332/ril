@@ -3,7 +3,7 @@ use crate::{
     encodings::{dimension_to_u16, ColorType},
     pixel::pixels_from_indices,
     Decoder, DisposalMethod, Dynamic, Encoder, Error, Frame, FrameIterator, Image, ImageFormat,
-    LoopCount, Pixel, Rgba,
+    ImageView, LoopCount, Pixel, Rgba,
 };
 use std::{
     io::{Read, Write},
@@ -57,9 +57,9 @@ impl<P: Pixel, W: Write> GifEncoder<P, W> {
     /// The color table is truncated to the highest index the frame actually references, so an
     /// image that only uses a handful of a 256-entry palette writes a handful of entries. GIF
     /// color tables are RGB triples, so palette colors are normalized to RGB.
-    fn palette_frame_parts(image: &Image<P>) -> (Vec<u8>, Vec<u8>) {
+    fn palette_frame_parts(image: ImageView<'_, P>) -> (Vec<u8>, Vec<u8>) {
         let palette = image.palette().expect("paletted image without palette?");
-        let indices: Vec<u8> = image.data.iter().flat_map(P::as_bytes).collect();
+        let indices: Vec<u8> = image.data().iter().flat_map(P::as_bytes).collect();
 
         let extent = indices.iter().copied().max().map_or(0, usize::from) + 1;
         let palette = &palette[..extent.min(palette.len())];
@@ -71,21 +71,21 @@ impl<P: Pixel, W: Write> GifEncoder<P, W> {
     }
 
     #[allow(clippy::cast_lossless)]
-    fn build_frame<'a>(&self, image: &Image<P>) -> crate::Result<gif::Frame<'a>> {
+    fn build_frame<'a>(&self, image: ImageView<'_, P>) -> crate::Result<gif::Frame<'a>> {
         let width = dimension_to_u16(image.width(), "GIF")?;
         let height = dimension_to_u16(image.height(), "GIF")?;
 
         macro_rules! data {
             ($t:ty) => {{
                 image
-                    .data
+                    .data()
                     .iter()
                     .flat_map(|p| <$t>::from(Dynamic::from_pixel(*p).unwrap()).as_bytes())
                     .collect::<Vec<_>>()
             }};
             () => {{
                 image
-                    .data
+                    .data()
                     .iter()
                     .flat_map(|p| p.as_bytes())
                     .collect::<Vec<_>>()
@@ -108,7 +108,7 @@ impl<P: Pixel, W: Write> GifEncoder<P, W> {
             }};
         }
 
-        Ok(match (image.data[0].color_type(), P::BIT_DEPTH) {
+        Ok(match (image.pixel(0, 0).color_type(), P::BIT_DEPTH) {
             (ColorType::Rgb, 8) => rgb!(data!()),
             (ColorType::Rgba, 8) => rgba!(data!()),
             (ColorType::Luma, 1 | 8) => rgb!(data!(crate::Rgb)),

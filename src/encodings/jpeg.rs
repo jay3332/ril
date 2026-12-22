@@ -115,7 +115,11 @@ impl<P: Pixel, W: Write> Encoder<P, W> for JpegEncoder<P, W> {
                 |p| p.as_rgba().as_bytes(),
                 |c| c.as_rgba().as_bytes(),
             )?,
-            _ => image.data.iter().flat_map(P::as_bytes).collect::<Vec<_>>(),
+            _ => image
+                .data()
+                .iter()
+                .flat_map(P::as_bytes)
+                .collect::<Vec<_>>(),
         };
 
         match self.special_case {

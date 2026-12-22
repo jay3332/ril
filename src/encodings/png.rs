@@ -2,7 +2,8 @@ use super::ColorType;
 use crate::{
     encode::{self, Decoder, Encoder, FrameIterator},
     pixel::{pixels_from_bytes, pixels_from_indices},
-    DisposalMethod, Dynamic, Error, Frame, Image, ImageFormat, LoopCount, Pixel, Rgb, Rgba,
+    DisposalMethod, Dynamic, Error, Frame, Image, ImageFormat, ImageView, LoopCount, Pixel, Rgb,
+    Rgba,
 };
 
 pub use png::{AdaptiveFilterType, Compression, FilterType};
@@ -103,7 +104,7 @@ pub struct PngEncoder<P: Pixel, W: Write> {
 }
 
 /// Packs single-bit pixels into bytes. Rows always start at a new byte.
-fn pack_bits<P: Pixel>(image: &Image<P>) -> Vec<u8> {
+fn pack_bits<P: Pixel>(image: ImageView<'_, P>) -> Vec<u8> {
     image
         .rows()
         .flat_map(|row| row.chunks(8))
@@ -227,7 +228,11 @@ impl<P: Pixel, W: Write> Encoder<P, W> for PngEncoder<P, W> {
         let data = if P::BIT_DEPTH == 1 {
             pack_bits(image)
         } else {
-            image.data.iter().flat_map(P::as_bytes).collect::<Vec<_>>()
+            image
+                .data()
+                .iter()
+                .flat_map(P::as_bytes)
+                .collect::<Vec<_>>()
         };
 
         if let Some(delay) = frame.delay() {

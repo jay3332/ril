@@ -17,12 +17,13 @@ pub mod webp;
 /// `convert_color` is used instead.
 #[cfg(any(feature = "jpeg", feature = "webp"))]
 fn color_bytes<P: crate::Pixel, const N: usize>(
-    image: &crate::Image<P>,
+    image: crate::ImageView<'_, P>,
     convert: impl Fn(&P) -> [u8; N],
     convert_color: impl Fn(&P::Color) -> [u8; N],
 ) -> crate::Result<Vec<u8>> {
+    let pixels = image.data();
     if !P::COLOR_TYPE.is_paletted() {
-        return Ok(image.data.iter().flat_map(convert).collect());
+        return Ok(pixels.iter().flat_map(convert).collect());
     }
 
     let palette = image
@@ -32,8 +33,8 @@ fn color_bytes<P: crate::Pixel, const N: usize>(
         .map(convert_color)
         .collect::<Vec<_>>();
 
-    let mut out = Vec::with_capacity(image.data.len() * N);
-    for pixel in &image.data {
+    let mut out = Vec::with_capacity(pixels.len() * N);
+    for pixel in &*pixels {
         let index = pixel.as_bytes().as_ref()[0] as usize;
         out.extend_from_slice(
             palette
