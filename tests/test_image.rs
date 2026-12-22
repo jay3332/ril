@@ -20,6 +20,12 @@ fn test_new_rejects_overflowing_dimensions() {
 }
 
 #[test]
+#[should_panic(expected = "outside of the image")]
+fn test_crop_must_be_in_bounds() {
+    let _ = Image::new(4, 4, Luma::new(0)).cropped(0, 0, 4, 5);
+}
+
+#[test]
 fn test_hex_codes_reject_multi_byte_characters() {
     for hex in ["€", "€€", "#€€", "é00", "é0", "€€ab"] {
         assert!(matches!(Rgb::from_hex(hex), Err(Error::InvalidHexCode(_))));
