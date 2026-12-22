@@ -316,3 +316,17 @@ fn test_encode_paletted_in_every_format() -> ril::Result<()> {
     }
     Ok(())
 }
+
+#[test]
+fn test_convert_to_paletted_with_many_colors() {
+    let image = Image::from_fn(32, 32, |x, y| Rgb::new(x as u8 * 8, y as u8 * 8, 0));
+    let paletted = Image::<Paletted8<Rgb>>::from(image.clone());
+    assert!(paletted.palette().unwrap().len() <= 256);
+
+    // Equivalent to quantizing explicitly
+    let (palette, indices) = ril::quantize::Quantizer::new()
+        .quantize(image.data())
+        .unwrap();
+    assert_eq!(paletted.palette().unwrap(), palette);
+    assert!(paletted.data().iter().map(|p| p.index()).eq(indices));
+}
