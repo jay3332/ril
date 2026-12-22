@@ -605,7 +605,7 @@ pub trait FrameIterator<P: Pixel>: Iterator<Item = crate::Result<Frame<P>>> {
     /// Returns the number of frames in the sequence.
     ///
     /// This does not consume any frames as this data is usually known from the very beginning of
-    /// decoding.
+    /// decoding. GIFs do not store it though, so this is always 0 when decoding one.
     fn len(&self) -> u32;
 
     /// Returns if there are no frames in the sequence. In this case, the image is probably
