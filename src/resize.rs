@@ -1,6 +1,10 @@
 //! An interfacing layer between `fast_image_resize` and this crate.
 
-use crate::{encodings::ColorType, Pixel};
+use crate::{
+    encodings::ColorType,
+    palette::{PaletteMap, PaletteResolver},
+    Pixel,
+};
 use fast_image_resize::{
     images::{Image as ImageOut, ImageRef},
     FilterType as ResizeFilterType, PixelType as ResizePixelType, ResizeAlg, ResizeOptions,
@@ -124,26 +128,60 @@ fn resize_tiled<P: Pixel>(data: &[P], src_width: u32, dst_width: u32, dst_height
     chunks
         .flat_map(|chunk| chunk.iter().cycle().take(dst_width as _))
         .cycle()
-        .take((dst_width * dst_height) as _)
+        .take(dst_width as usize * dst_height as usize)
         .copied()
         .collect()
 }
 
-/// Performs a resize operation on the given data.
-///
-/// # Panics
-/// * The given data is empty.
-/// * Unsupported bit depth.
-pub fn resize<P: Pixel>(
+/// Resizes a paletted image in color space. Indices cannot be interpolated, since the colors of
+/// neighboring indices are unrelated.
+fn resize_paletted<P: Pixel>(
     data: &[P],
-    src_width: u32,
-    src_height: u32,
-    dst_width: u32,
-    dst_height: u32,
+    palette: &[P::Color],
+    (src_width, src_height): (u32, u32),
+    (dst_width, dst_height): (u32, u32),
     filter: FilterType,
 ) -> Vec<P> {
+    let palette = palette.iter().map(Pixel::as_rgba).collect::<Vec<_>>();
+    let colors = data
+        .iter()
+        .map(|p| palette[p.as_bytes().as_ref()[0] as usize])
+        .collect::<Vec<_>>();
+    let mut map = PaletteMap::new(&palette);
+
+    filter
+        .resize(&colors, src_width, src_height, dst_width, dst_height)
+        .into_iter()
+        .map(|color| {
+            let index = map
+                .resolve(color, PaletteResolver::Nearest)
+                .expect("palette must not be empty");
+            P::from_bytes(&[index])
+        })
+        .collect()
+}
+
+/// Resizes the given image data to `dst`. `palette` is required if `P` is paletted.
+pub fn resize<P: Pixel>(
+    data: &[P],
+    palette: Option<&[P::Color]>,
+    src @ (src_width, src_height): (u32, u32),
+    dst @ (dst_width, dst_height): (u32, u32),
+    filter: FilterType,
+) -> Vec<P> {
+    assert!(
+        dst_width.checked_mul(dst_height).is_some(),
+        "image dimensions are too large"
+    );
+
     match filter {
         FilterType::Tile => resize_tiled(data, src_width, dst_width, dst_height),
+        // Nearest never creates new values, so it can be applied to the indices directly
+        FilterType::Nearest => filter.resize(data, src_width, src_height, dst_width, dst_height),
+        _ if P::COLOR_TYPE.is_paletted() => {
+            let palette = palette.expect("paletted image must have a palette");
+            resize_paletted(data, palette, src, dst, filter)
+        }
         _ => filter.resize(data, src_width, src_height, dst_width, dst_height),
     }
 }

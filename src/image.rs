@@ -1148,8 +1148,12 @@ impl<P: Pixel> Image<P> {
     /// `width` and `height` must be greater than 0, otherwise this method will panic. You should
     /// validate user input before calling this method.
     ///
+    /// Paletted images are resized in color space, and each resulting color is then replaced with the
+    /// closest one in the palette. The palette itself does not change.
+    ///
     /// # Panics
     /// * `width` or `height` is zero.
+    /// * The image would have more than `u32::MAX` pixels.
     ///
     /// # Example
     /// ```
@@ -1172,10 +1176,9 @@ impl<P: Pixel> Image<P> {
 
         self.data = crate::resize::resize(
             &self.data,
-            self.width.get(),
-            self.height.get(),
-            width.get(),
-            height.get(),
+            self.palette.as_deref(),
+            self.dimensions(),
+            (width.get(), height.get()),
             algorithm,
         );
         self.width = width;
