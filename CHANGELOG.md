@@ -151,6 +151,10 @@ Versions prior to v0.7 are not tagged/released on GitHub.
 - Fix resizing paletted images, which interpolated between indices instead of colors
 - Fix quantizing images to more colors than what can be indexed
 - Fix gradients on lines that are perfectly horizontal or vertical
+- Fix gradients being drawn too dark. Colors were written as linear RGB rather than sRGB, so a gradient from
+  `Rgb::new(128, 128, 128)` to itself was drawn as `Rgb::new(55, 55, 55)`
+  - Colors between those of a gradient are now blended in linear RGB by default, as documented. If you relied on how
+    this used to look, use `BlendMode::Rgb` instead
 - Fix panics when inferring the format of short files, and when parsing hex codes with non-ASCII characters
 - The PNG encoder wrote palette entries in the palette color type's own representation, which
   produced a corrupt `PLTE` chunk for any palette whose color was not 3 bytes wide. Entries are now
