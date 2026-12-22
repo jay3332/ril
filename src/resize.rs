@@ -12,12 +12,13 @@ use fast_image_resize::{
 };
 
 /// A filtering algorithm that is used to resize an image.
-#[derive(Copy, Clone, Debug, PartialEq, Eq)]
+#[derive(Copy, Clone, Debug, Default, PartialEq, Eq)]
 pub enum FilterType {
     /// A simple nearest neighbor algorithm. Although the fastest, this gives the lowest quality
     /// resizings.
     ///
     /// When upscaling this is good if you want a "pixelated" effect with no aliasing.
+    #[default]
     Nearest,
     /// A box filter algorithm. Equivalent to the [`Nearest`] filter if you are upscaling.
     Box,
@@ -40,12 +41,6 @@ pub enum FilterType {
     /// If upscaling, repeats the image in a tiling fashion to fill the desired size.
     /// If downscaling, this just crops the image.
     Tile,
-}
-
-impl Default for FilterType {
-    fn default() -> Self {
-        Self::Nearest
-    }
 }
 
 impl From<FilterType> for ResizeAlg {

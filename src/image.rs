@@ -25,19 +25,14 @@ use std::{
 };
 
 /// The behavior to use when overlaying images on top of each other.
-#[derive(Copy, Clone, Debug, PartialEq, Eq)]
+#[derive(Copy, Clone, Debug, Default, PartialEq, Eq)]
 pub enum OverlayMode {
     /// Replace alpha values with the alpha values of the overlay image. This is the default
     /// behavior.
+    #[default]
     Replace,
     /// Merge the alpha values of overlay image with the alpha values of the base image.
     Merge,
-}
-
-impl Default for OverlayMode {
-    fn default() -> Self {
-        Self::Replace
-    }
 }
 
 impl Display for OverlayMode {

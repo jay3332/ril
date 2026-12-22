@@ -111,7 +111,7 @@ impl Font {
 }
 
 /// Determines how text should be wrapped.
-#[derive(Copy, Clone, Debug, PartialEq, Eq)]
+#[derive(Copy, Clone, Debug, Default, PartialEq, Eq)]
 pub enum WrapStyle {
     /// Do not wrap the text.
     None,
@@ -119,16 +119,11 @@ pub enum WrapStyle {
     /// desired. Breaks to a newline at the nearest word boundary.
     ///
     /// This is the default behavior.
+    #[default]
     Word,
     /// Keep as many characters per line as possible, and allow breaks in the middle of words.
     /// Breaks to a newline at the nearest character.
     Character,
-}
-
-impl Default for WrapStyle {
-    fn default() -> Self {
-        Self::Word
-    }
 }
 
 /// Represents a text segment that can be drawn.
@@ -375,9 +370,10 @@ impl<'font, 'text, P: Pixel> Draw<P> for TextSegment<'font, 'text, P> {
 }
 
 /// Represents where text is anchored horizontally.
-#[derive(Copy, Clone, Debug, PartialEq, Eq)]
+#[derive(Copy, Clone, Debug, Default, PartialEq, Eq)]
 pub enum HorizontalAnchor {
     /// The x position is the left edge of the text. This is the default.
+    #[default]
     Left,
     /// The x position is the center of the text. This also center-aligns the text.
     Center,
@@ -385,16 +381,11 @@ pub enum HorizontalAnchor {
     Right,
 }
 
-impl Default for HorizontalAnchor {
-    fn default() -> Self {
-        Self::Left
-    }
-}
-
 /// Represents how to align text horizontally within its bounding box.
-#[derive(Copy, Clone, Debug, PartialEq, Eq)]
+#[derive(Copy, Clone, Debug, Default, PartialEq, Eq)]
 pub enum TextAlign {
     /// Aligns the text to the left.
+    #[default]
     Left,
     /// Aligns the text to the center.
     Center,
@@ -402,27 +393,16 @@ pub enum TextAlign {
     Right,
 }
 
-impl Default for TextAlign {
-    fn default() -> Self {
-        Self::Left
-    }
-}
-
 /// Represents where text is anchored vertically.
-#[derive(Copy, Clone, Debug, PartialEq, Eq)]
+#[derive(Copy, Clone, Debug, Default, PartialEq, Eq)]
 pub enum VerticalAnchor {
     /// The y position is the top edge of the text. This is the default.
+    #[default]
     Top,
     /// The y position is the center of the text.
     Center,
     /// The y position is the bottom edge of the text.
     Bottom,
-}
-
-impl Default for VerticalAnchor {
-    fn default() -> Self {
-        Self::Top
-    }
 }
 
 /// Represents a high-level text layout that can layout text segments, maybe with different fonts.

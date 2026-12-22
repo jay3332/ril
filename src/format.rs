@@ -25,12 +25,13 @@ use crate::encodings::webp;
 use crate::{Decoder, Encoder};
 
 /// Represents the underlying encoding format of an image.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub enum ImageFormat {
     /// No known encoding is known for the image.
     ///
     /// This is usually because the image was created manually. See [`Image::set_format`]
     /// to manually set the encoding format.
+    #[default]
     Unknown,
 
     /// The image is encoded in the PNG format.
@@ -50,12 +51,6 @@ pub enum ImageFormat {
 
     /// The image is encoded in the WebP format.
     WebP,
-}
-
-impl Default for ImageFormat {
-    fn default() -> Self {
-        Self::Unknown
-    }
 }
 
 impl ImageFormat {
