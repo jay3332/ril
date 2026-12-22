@@ -239,7 +239,7 @@ fn read_parts<'a>(
     }
 }
 
-fn check_unknown(kind: [u8; 4]) -> DecodeResult<()> {
+const fn check_unknown(kind: [u8; 4]) -> DecodeResult<()> {
     match &kind {
         b"IDAT" | b"PLTE" => Ok(()),
         // The case of the first letter is whether decoders need to know about the chunk
@@ -554,7 +554,7 @@ impl PngWriter {
         write_chunk(out, *b"IEND", |_| ());
     }
 
-    fn next_sequence(&mut self) -> u32 {
+    const fn next_sequence(&mut self) -> u32 {
         self.sequence += 1;
         self.sequence - 1
     }

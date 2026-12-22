@@ -4,6 +4,11 @@
 //! cells are split into as many groups as there can be colors, always at the point that reduces the error by
 //! the most. The average colors of these groups are then improved by a few iterations of k-means.
 
+#![allow(
+    clippy::inline_always,
+    clippy::suboptimal_flops // `mul_add` is slow without hardware support for it
+)]
+
 type Color = [f32; 4];
 
 /// How many pixels are looked at for finding the colors, as more of them hardly make a difference.

@@ -229,6 +229,7 @@ pub trait Pixel: Copy + Clone + Debug + Default + PartialEq + Eq + Hash + MaybeS
     /// This only exists since copying an entire [`Rgb`] at once cannot be vectorized.
     #[doc(hidden)]
     #[inline]
+    #[must_use]
     fn load(&self) -> Self {
         *self
     }
