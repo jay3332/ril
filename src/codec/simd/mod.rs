@@ -117,6 +117,17 @@ mod tests {
                 .widen::<13>()
                 .sub(b.shift_right::<3>().widen::<11>())
                 .narrow::<18>());
+
+            // The sum of the products has to fit
+            let half = |values: [i16; 8]| values.map(|value| value / 4);
+            let (a, b) = (half(a), half(b));
+            let (x, y) = (Ints::new(&a), Ints::new(&b));
+            let (x_2, y_2) = (fallback::Ints::new(&a), fallback::Ints::new(&b));
+            assert_eq!(x.sum_of_products(y), x_2.sum_of_products(y_2));
+            assert_eq!(x.sum_halves(), x_2.sum_halves());
+            let (x, y) = (x.shift_right::<13>(), y.shift_right::<13>());
+            let (x_2, y_2) = (x_2.shift_right::<13>(), y_2.shift_right::<13>());
+            assert_eq!(nonzero_mask_16(x, y), fallback::nonzero_mask_16(x_2, y_2));
         }
 
         let rows: [[i16; 8]; 8] =

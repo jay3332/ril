@@ -236,6 +236,20 @@ impl Ints {
         }))
     }
 
+    /// Returns the sum of `self * other`.
+    #[inline(always)]
+    pub fn sum_of_products(self, other: Self) -> i32 {
+        let products = self.0.iter().zip(other.0);
+        products.map(|(&a, b)| a as i32 * b as i32).sum()
+    }
+
+    /// Returns the sums of the first and of the last 4 values.
+    #[inline(always)]
+    pub fn sum_halves(self) -> [i32; 2] {
+        let sum = |half: &[i16]| half.iter().map(|&value| value as i32).sum();
+        [sum(&self.0[..4]), sum(&self.0[4..])]
+    }
+
     /// Limits the result to what fits.
     #[inline(always)]
     pub fn saturating_add(self, other: Self) -> Self {
@@ -428,6 +442,15 @@ pub fn nonzero_mask(rows: &[Ints; 8]) -> u64 {
     values
         .enumerate()
         .fold(0, |mask, (i, value)| mask | u64::from(value != 0) << i)
+}
+
+/// Same as [`nonzero_mask`], but for only 16 values.
+#[inline(always)]
+pub fn nonzero_mask_16(first: Ints, second: Ints) -> u16 {
+    let values = first.0.into_iter().chain(second.0);
+    values
+        .enumerate()
+        .fold(0, |mask, (i, value)| mask | u16::from(value != 0) << i)
 }
 
 /// 16 bytes that can be negative. Everything is limited to what fits into them.
