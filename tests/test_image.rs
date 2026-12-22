@@ -127,3 +127,15 @@ fn test_lines_and_polygons_with_gradients() {
     );
     assert_ne!(image.pixel(16, 16), &Rgb::black());
 }
+
+#[test]
+fn test_invert_keeps_alpha() {
+    let (color, inverted) = (Rgba::new(10, 20, 30, 40), Rgba::new(245, 235, 225, 40));
+
+    assert_eq!(!color, inverted);
+    assert_eq!(!Dynamic::Rgba(color), Dynamic::Rgba(inverted));
+    assert_eq!((!Image::new(2, 2, color)).data(), [inverted; 4]);
+
+    let paletted = Image::<Paletted8<Rgba>>::from_paletted_pixels(1, vec![color], [0]);
+    assert_eq!((!paletted).color_at(0, 0), inverted);
+}
