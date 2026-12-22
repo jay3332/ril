@@ -33,9 +33,9 @@ fn test_gif_decode() -> ril::Result<()> {
 
 #[test]
 fn test_gif_palette_decode() -> ril::Result<()> {
-    for (frame, color) in ImageSequence::<PalettedRgb>::open("tests/sample.gif")?.zip(COLORS) {
+    for (frame, color) in ImageSequence::<Paletted8<Rgb>>::open("tests/sample.gif")?.zip(COLORS) {
         let frame = frame?.into_image();
-        assert_eq!(frame.pixel(0, 0).color(), color);
+        assert_eq!(frame.color_at(0, 0), color);
     }
 
     Ok(())

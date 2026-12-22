@@ -5,6 +5,7 @@ use crate::{
     error::{Error, Result},
     fill::{Fill, IntoFill},
     format::ImageFormat,
+    palette::{PaletteMap, PaletteResolver, Resolved},
     pixel::*,
 };
 
@@ -18,7 +19,9 @@ use std::{
     fs::File,
     io::{Read, Write},
     num::NonZeroU32,
+    ops::Not,
     path::Path,
+    sync::Arc,
 };
 
 /// The behavior to use when overlaying images on top of each other.
@@ -63,7 +66,7 @@ pub struct Image<P: Pixel> {
     pub data: Vec<P>,
     pub(crate) format: ImageFormat,
     pub(crate) overlay: OverlayMode,
-    pub(crate) palette: Option<Box<[P::Color]>>,
+    pub(crate) palette: Option<Arc<[P::Color]>>,
 }
 
 macro_rules! assert_nonzero {
@@ -202,29 +205,28 @@ impl<P: Pixel> Image<P> {
     /// # Panics
     /// * The length of the pixels is not a multiple of the width.
     /// * The palette is empty.
-    /// * The a pixel index is out of bounds with regards to the palette.
     ///
     /// # Example
     /// ```
     /// # use ril::prelude::*;
     /// # fn main() -> ril::Result<()> {
-    /// let image = Image::<PalettedRgb>::from_paletted_pixels(
+    /// let image = Image::<Paletted8<Rgb>>::from_paletted_pixels(
     ///     2,
     ///     vec![Rgb::white(), Rgb::black()],
     ///     &[0, 1, 0, 1],
     /// );
-    /// assert_eq!(image.pixel(1, 1).color(), Rgb::black());
+    /// assert_eq!(image.color_at(1, 1), Rgb::black());
     /// # Ok(())
     /// # }
     /// ```
     #[must_use]
-    pub fn from_paletted_pixels<'p>(
+    pub fn from_paletted_pixels(
         width: u32,
-        palette: impl ToOwned<Owned = Vec<P::Color>> + 'p,
+        palette: impl Into<Vec<P::Color>>,
         pixels: impl AsRef<[P::Subpixel]>,
     ) -> Self
     where
-        P: Paletted<'p>,
+        P: Paletted,
     {
         assert_nonzero!(width);
 
@@ -234,36 +236,19 @@ impl<P: Pixel> Image<P> {
             0,
             "length of pixels must be a multiple of the image width",
         );
-        #[allow(clippy::redundant_clone)]
-        let palette = palette.to_owned().into_boxed_slice();
+        let palette: Arc<[P::Color]> = palette.into().into();
         debug_assert!(!palette.is_empty(), "palette must not be empty");
 
-        let mut slf = Self {
+        Self {
             width: NonZeroU32::new(width).unwrap(),
             // SAFETY: We have already asserted the width being non-zero above with addition to
             // the height being a multiple of the width, meaning that the height cannot be zero.
             height: unsafe { NonZeroU32::new_unchecked(pixels.len() as u32 / width) },
-            data: Vec::new(),
+            data: pixels.iter().map(|&p| P::from_index(p)).collect(),
             format: ImageFormat::default(),
             overlay: OverlayMode::default(),
             palette: Some(palette),
-        };
-
-        let palette = unsafe {
-            slf.palette
-                .as_deref()
-                // SAFETY: references will be dropped when `Self` is dropped; we can guarantee that
-                // 'p is only valid for the lifetime of `Self`.
-                .map(|slice| std::slice::from_raw_parts(slice.as_ptr(), slice.len()))
-                // SAFETY: declared palette as `Some` in struct declaration
-                .unwrap_unchecked()
-        };
-
-        slf.data = pixels
-            .iter()
-            .map(|&p| P::from_palette(palette, p))
-            .collect();
-        slf
+        }
     }
 
     /// Decodes an image with the explicitly given image encoding from the raw byte stream.
@@ -423,7 +408,7 @@ impl<P: Pixel> Image<P> {
     /// # Ok(())
     /// # }
     /// ```
-    pub fn encode(&self, encoding: ImageFormat, dest: &mut impl Write) -> Result<()> {
+    pub fn encode(&self, encoding: ImageFormat, dest: impl Write) -> Result<()> {
         encoding.run_encoder(self, dest)
     }
 
@@ -642,24 +627,58 @@ impl<P: Pixel> Image<P> {
         }
     }
 
+    /// Applies a color transformation across this image in place.
+    ///
+    /// For true-color images this maps every pixel. For paletted images this maps the palette and
+    /// leaves the index buffer untouched, which is `O(palette)` rather than `O(width * height)`.
+    ///
+    /// # Example
+    /// ```
+    /// # use ril::prelude::*;
+    /// # fn main() -> ril::Result<()> {
+    /// let mut image = Image::new(2, 2, Rgb::white());
+    /// image.map_colors(|color| !color);
+    ///
+    /// assert_eq!(image.pixel(0, 0), &Rgb::black());
+    /// # Ok(())
+    /// # }
+    /// ```
+    pub fn map_colors(&mut self, f: impl FnMut(P::Color) -> P::Color) {
+        P::map_colors_in_place(self, f);
+    }
+
     /// Inverts this image in place.
     ///
-    /// Equivalent to:
-    /// ```no_run
+    /// For paletted images this inverts the palette rather than the pixels, so it costs one
+    /// operation per palette entry no matter how large the image is.
+    ///
+    /// # Example
+    /// ```
     /// # use ril::prelude::*;
-    /// # fn main() {
-    /// # let mut image = Image::<Rgb>::new(1, 1, Rgb::black());
-    /// image.map_in_place(|_x, _y, pixel| *pixel = !*pixel);
+    /// # fn main() -> ril::Result<()> {
+    /// let mut image = Image::new(1, 1, Rgb::black());
+    /// image.invert();
+    ///
+    /// assert_eq!(image.pixel(0, 0), &Rgb::white());
+    /// # Ok(())
     /// # }
-    pub fn invert(&mut self) {
-        self.data.iter_mut().for_each(|p| *p = !*p);
+    /// ```
+    pub fn invert(&mut self)
+    where
+        P::Color: Not<Output = P::Color>,
+    {
+        self.map_colors(|color| !color);
     }
 
     /// Takes this image and inverts it. Useful for method chaining.
     #[must_use]
     #[deprecated(note = "use the `Not` trait instead (e.g. `!image`)")]
-    pub fn inverted(self) -> Self {
-        self.map_pixels(|pixel| !pixel)
+    pub fn inverted(mut self) -> Self
+    where
+        P::Color: Not<Output = P::Color>,
+    {
+        self.invert();
+        self
     }
 
     /// Brightens the image by increasing all pixels by the specified amount of subpixels in place.
@@ -670,13 +689,13 @@ impl<P: Pixel> Image<P> {
     /// of either R, G, or B.
     ///
     /// For anything with alpha, alpha is not brightened.
-    pub fn brighten(&mut self, amount: P::Subpixel)
+    ///
+    /// For paletted images this brightens the palette rather than the pixels.
+    pub fn brighten(&mut self, amount: <P::Color as Pixel>::Subpixel)
     where
-        P::Subpixel: SaturatingAdd + Copy,
+        <P::Color as Pixel>::Subpixel: SaturatingAdd + Copy,
     {
-        self.data
-            .iter_mut()
-            .for_each(|p| *p = p.map_subpixels(|value| value.saturating_add(&amount), |a| a));
+        self.map_colors(|color| color.map_subpixels(|value| value.saturating_add(&amount), |a| a));
     }
 
     /// Darkens the image by decreasing all pixels by the specified amount of subpixels in place.
@@ -687,13 +706,13 @@ impl<P: Pixel> Image<P> {
     /// of either R, G, or B.
     ///
     /// For anything with alpha, alpha is not brightened.
-    pub fn darken(&mut self, amount: P::Subpixel)
+    ///
+    /// For paletted images this darkens the palette rather than the pixels.
+    pub fn darken(&mut self, amount: <P::Color as Pixel>::Subpixel)
     where
-        P::Subpixel: SaturatingSub + Copy,
+        <P::Color as Pixel>::Subpixel: SaturatingSub + Copy,
     {
-        self.data
-            .iter_mut()
-            .for_each(|p| *p = p.map_subpixels(|value| value.saturating_sub(&amount), |a| a));
+        self.map_colors(|color| color.map_subpixels(|value| value.saturating_sub(&amount), |a| a));
     }
 
     /// Takes this image and brightens it by increasing all pixels by the specified amount of
@@ -706,11 +725,12 @@ impl<P: Pixel> Image<P> {
     ///
     /// For anything with alpha, alpha is not brightened.
     #[must_use]
-    pub fn brightened(self, amount: P::Subpixel) -> Self
+    pub fn brightened(mut self, amount: <P::Color as Pixel>::Subpixel) -> Self
     where
-        P::Subpixel: SaturatingAdd + Copy,
+        <P::Color as Pixel>::Subpixel: SaturatingAdd + Copy,
     {
-        self.map_pixels(|pixel| pixel.map_subpixels(|value| value.saturating_add(&amount), |a| a))
+        self.brighten(amount);
+        self
     }
 
     /// Takes this image and darkens it by decreasing all pixels by the specified amount of
@@ -723,11 +743,12 @@ impl<P: Pixel> Image<P> {
     ///
     /// For anything with alpha, alpha is not brightened.
     #[must_use]
-    pub fn darkened(self, amount: P::Subpixel) -> Self
+    pub fn darkened(mut self, amount: <P::Color as Pixel>::Subpixel) -> Self
     where
-        P::Subpixel: SaturatingSub + Copy,
+        <P::Color as Pixel>::Subpixel: SaturatingSub + Copy,
     {
-        self.map_pixels(|pixel| pixel.map_subpixels(|value| value.saturating_sub(&amount), |a| a))
+        self.darken(amount);
+        self
     }
 
     #[allow(clippy::cast_lossless)]
@@ -756,22 +777,24 @@ impl<P: Pixel> Image<P> {
     /// below and above will be wrapped using the modulo operator.
     ///
     /// For anything with alpha, alpha is not rotated.
+    ///
+    /// For paletted images this rotates the palette rather than the pixels.
     pub fn hue_rotate(&mut self, degrees: i32)
     where
-        P: TrueColor,
+        P::Color: TrueColor,
     {
         let mat = Self::prepare_hue_matrix(degrees);
 
-        self.data.iter_mut().for_each(|p| {
-            let (r, g, b, a) = p.as_rgba_tuple();
+        self.map_colors(|color| {
+            let (r, g, b, a) = color.as_rgba_tuple();
             let (r, g, b) = (f64::from(r), f64::from(g), f64::from(b));
 
-            *p = P::from_rgba_tuple((
+            P::Color::from_rgba_tuple((
                 mat.2.mul_add(b, mat.0.mul_add(r, mat.1 * g)) as u8,
                 mat.5.mul_add(b, mat.3.mul_add(r, mat.4 * g)) as u8,
                 mat.8.mul_add(b, mat.6.mul_add(r, mat.7 * g)) as u8,
                 a,
-            ));
+            ))
         });
     }
 
@@ -782,7 +805,7 @@ impl<P: Pixel> Image<P> {
     #[must_use]
     pub fn hue_rotated(mut self, degrees: i32) -> Self
     where
-        P: TrueColor,
+        P::Color: TrueColor,
     {
         self.hue_rotate(degrees);
         self
@@ -794,9 +817,12 @@ impl<P: Pixel> Image<P> {
     /// The function should take the current image data and return the new data.
     ///
     /// # Note
-    /// This will *not* work for paletted images, nor will it work for conversion to paletted
-    /// images. For conversion from paletted images, see the [`Self::flatten`] method to flatten
-    /// the palette fist. For conversion to paletted images, try quantizing the image.
+    /// The output image has no palette, since `f` maps raw data and cannot say what the result
+    /// indexes into. To go from a paletted image to a true-color one use
+    /// [`Self::flatten_palette`]; to go the other way use [`Self::quantize`]. To edit a paletted
+    /// image in color space and keep it paletted, use [`Self::edit_colors`].
+    ///
+    /// [`Self::edit_colors`]: Image::edit_colors
     pub fn map_data<T: Pixel>(self, f: impl FnOnce(Vec<P>) -> Vec<T>) -> Image<T> {
         Image {
             width: self.width,
@@ -885,11 +911,11 @@ impl<P: Pixel> Image<P> {
     /// Converts the image into an image with the given pixel type.
     ///
     /// # Note
-    /// Currently there is a slight inconsistency with paletted images - if you would like to
-    /// convert from a paletted image to a paletted image with a different pixel type, you cannot
-    /// use this method and must instead use the `From`/`Into` trait instead.
+    /// This maps pixels, so it cannot convert between paletted pixel types: mapping an index to
+    /// another index would leave the palette behind. Use [`Self::map_palette`] to convert the
+    /// palette's color type, or the `From`/`Into` impls, which do this for you.
     ///
-    /// That said, you can also use the `From`/`Into` trait regardless of the pixel type.
+    /// The `From`/`Into` impls work regardless of the pixel type.
     #[must_use]
     pub fn convert<T: Pixel + From<P>>(self) -> Image<T> {
         self.map_pixels(T::from)
@@ -1211,9 +1237,42 @@ impl<P: Pixel> Image<P> {
 
     /// Returns the palette associated with this image as a mutable slice.
     /// If there is no palette, this returns `None`.
+    ///
+    /// Palettes are reference-counted and shared between clones, so the first call to this after
+    /// cloning an image copies the palette in order to leave the other clones alone. Cloning an
+    /// image and only reading its palette never copies it.
     #[must_use]
     pub fn palette_mut(&mut self) -> Option<&mut [P::Color]> {
-        self.palette.as_deref_mut()
+        self.palette.as_mut().map(Arc::make_mut)
+    }
+
+    /// Returns the reference-counted palette associated with this image, if any.
+    ///
+    /// Use this to share one palette between many images — a global color table across every frame
+    /// of an animation, for instance — without copying it per frame.
+    #[must_use]
+    pub fn palette_arc(&self) -> Option<&Arc<[P::Color]>> {
+        self.palette.as_ref()
+    }
+
+    /// Sets the palette associated with this image, replacing any palette it already had.
+    ///
+    /// Passing an [`Arc`] cloned from another image's [`Self::palette_arc`] shares the palette
+    /// between the two rather than duplicating it.
+    pub fn set_palette(&mut self, palette: impl Into<Arc<[P::Color]>>) {
+        self.palette = Some(palette.into());
+    }
+
+    /// Returns whether this image and `other` share the very same palette allocation.
+    ///
+    /// This is a pointer comparison, so it is `O(1)` and says nothing about images that merely
+    /// happen to hold equal palettes. Encoders use it to skip requantizing frames.
+    #[must_use]
+    pub fn shares_palette_with(&self, other: &Self) -> bool {
+        match (&self.palette, &other.palette) {
+            (Some(a), Some(b)) => Arc::ptr_eq(a, b),
+            _ => false,
+        }
     }
 
     /// Returns the palette associated with this image as a slice. You must uphold the guarantee
@@ -1239,28 +1298,20 @@ impl<P: Pixel> Image<P> {
     /// * [`Self::palette_mut`] - A safe, checked alternative to this method.
     #[must_use]
     pub unsafe fn palette_mut_unchecked(&mut self) -> &mut [P::Color] {
-        self.palette.as_mut().unwrap_unchecked()
+        Arc::make_mut(self.palette.as_mut().unwrap_unchecked())
     }
 
     /// Maps the palette of this image using the given function. If this image has no palette,
     /// this will do nothing.
-    ///
-    /// # Panics
-    /// * Safe conversion of palette references failed.
-    pub fn map_palette<'a, U, F, C: TrueColor>(self, mut f: F) -> Image<U>
+    pub fn map_palette<U, F, C: TrueColor>(self, mut f: F) -> Image<U>
     where
-        Self: 'a,
-        P: Paletted<'a>,
-        U: Paletted<'a> + Pixel<Subpixel = P::Subpixel, Color = C>,
+        P: Paletted,
+        U: Paletted + Pixel<Subpixel = P::Subpixel, Color = C>,
         F: FnMut(P::Color) -> C,
     {
-        let palette = self.palette.map(|palette| {
-            palette
-                .iter()
-                .map(|p| f(*p))
-                .collect::<Vec<_>>()
-                .into_boxed_slice()
-        });
+        let palette = self
+            .palette
+            .map(|palette| palette.iter().map(|p| f(*p)).collect::<Arc<[_]>>());
 
         Image {
             width: self.width,
@@ -1268,15 +1319,7 @@ impl<P: Pixel> Image<P> {
             data: self
                 .data
                 .into_iter()
-                .map(|p| {
-                    U::from_raw_parts_paletted(
-                        U::COLOR_TYPE,
-                        U::BIT_DEPTH,
-                        &[p.palette_index().into() as u8],
-                        palette.as_deref(),
-                    )
-                    .expect("could not perform safe conversion of palette references")
-                })
+                .map(|p| U::from_index(p.palette_index()))
                 .collect(),
             format: self.format,
             overlay: self.overlay,
@@ -1287,12 +1330,19 @@ impl<P: Pixel> Image<P> {
     /// Takes this image and flattens this paletted image into an unpaletted image. This is similar
     /// to [`Self::convert`] but the output type is automatically resolved.
     #[must_use = "the image is consumed by this method and returns a new image"]
-    pub fn flatten_palette<'a>(self) -> Image<P::Color>
+    pub fn flatten_palette(mut self) -> Image<P::Color>
     where
-        Self: 'a,
-        P: Paletted<'a>,
+        P: Paletted,
     {
-        self.map_pixels(|pixel| pixel.color())
+        let palette = self
+            .palette
+            .take()
+            .expect("paletted image must have a palette");
+        self.map_data(|data| {
+            data.into_iter()
+                .map(|pixel| pixel.color(&palette))
+                .collect()
+        })
     }
 
     /// Quantizes this image using its colors and turns it into its paletted counterpart.
@@ -1311,11 +1361,10 @@ impl<P: Pixel> Image<P> {
     /// * [`Quantizer`] - Implementation of the core quantizer. Use this for more fine-grained
     ///   control over the quantization process, such as adjusting the quantization speed.
     #[must_use = "the image is consumed by this method and returns a new image"]
-    pub fn quantize<'p, T>(self, palette_size: u8) -> Image<T>
+    pub fn quantize<T>(self, palette_size: u8) -> Image<T>
     where
-        Self: 'p,
         P: TrueColor,
-        T: Pixel<Color = P> + Paletted<'p, Subpixel = u8>,
+        T: Pixel<Color = P> + Paletted<Subpixel = u8>,
     {
         let width = self.width();
         let (palette, pixels) = crate::quantize::Quantizer::new()
@@ -1323,7 +1372,304 @@ impl<P: Pixel> Image<P> {
             .quantize(self.data)
             .expect("unable to quantize image");
 
-        Image::from_paletted_pixels(width, palette, pixels)
+        let mut image = Image::from_paletted_pixels(width, palette, pixels);
+        image.truncate_palette();
+        image
+    }
+
+    /// Drops palette entries past the highest index the image actually references.
+    ///
+    /// Quantizers routinely hand back a full 256-color table even when an image only uses a
+    /// fraction of it, and encoders write out whatever they are given. Truncating first means a
+    /// smaller color table on disk. Indices are untouched, so this never changes how the image
+    /// looks.
+    ///
+    /// This only drops a trailing run of unused entries. See [`Self::shrink_palette`] to also
+    /// reclaim gaps in the middle, at the cost of rewriting the index buffer.
+    pub fn truncate_palette(&mut self)
+    where
+        P: Paletted,
+    {
+        let Some(palette) = self.palette.as_ref() else {
+            return;
+        };
+
+        let extent = self
+            .data
+            .iter()
+            .map(|p| p.palette_index().into())
+            .max()
+            .map_or(0, |max: usize| max + 1);
+
+        if extent < palette.len() {
+            self.palette = Some(palette[..extent].iter().copied().collect());
+        }
+    }
+}
+
+impl<C: TrueColor> Image<Paletted8<C>> {
+    /// Returns the palette, or an empty slice if this image somehow has none.
+    fn colors(&self) -> &[C] {
+        self.palette.as_deref().unwrap_or_default()
+    }
+
+    /// Resolves and returns the color at the given coordinates.
+    ///
+    /// # Panics
+    /// * The coordinates are out of bounds.
+    /// * The pixel holds an index that is not in the palette.
+    ///
+    /// # Example
+    /// ```
+    /// # use ril::prelude::*;
+    /// # fn main() -> ril::Result<()> {
+    /// let image = Image::<Paletted8<Rgb>>::from_paletted_pixels(
+    ///     2,
+    ///     vec![Rgb::white(), Rgb::black()],
+    ///     &[0, 1, 1, 0],
+    /// );
+    ///
+    /// assert_eq!(image.color_at(1, 0), Rgb::black());
+    /// # Ok(())
+    /// # }
+    /// ```
+    #[must_use]
+    pub fn color_at(&self, x: u32, y: u32) -> C {
+        self.get_color(x, y).expect("invalid palette index")
+    }
+
+    /// Resolves the color at the given coordinates, returning `None` if the coordinates are out of
+    /// bounds or the pixel holds an index that is not in the palette.
+    #[must_use]
+    pub fn get_color(&self, x: u32, y: u32) -> Option<C> {
+        let index = self.data.get(self.resolve_coordinate(x, y))?.index();
+        self.colors().get(index as usize).copied()
+    }
+
+    /// Returns a [`Resolved`] view of the pixel at the given coordinates, pairing its index with
+    /// this image's palette.
+    ///
+    /// # Panics
+    /// * The coordinates are out of bounds.
+    #[must_use]
+    pub fn resolved(&self, x: u32, y: u32) -> Resolved<'_, C> {
+        Resolved::new(self.pixel(x, y).index(), self.colors())
+    }
+
+    /// Iterates over every pixel as a [`Resolved`] view, in row-major order.
+    ///
+    /// The views borrow the palette rather than copying it, so this stays at one byte of stored
+    /// state per pixel.
+    ///
+    /// # Example
+    /// ```
+    /// # use ril::prelude::*;
+    /// # fn main() -> ril::Result<()> {
+    /// let image = Image::<Paletted8<Rgb>>::from_paletted_pixels(
+    ///     2,
+    ///     vec![Rgb::white(), Rgb::black()],
+    ///     &[0, 1, 1, 0],
+    /// );
+    ///
+    /// let black = image.resolved_pixels().filter(|p| p.color() == Rgb::black()).count();
+    /// assert_eq!(black, 2);
+    /// # Ok(())
+    /// # }
+    /// ```
+    pub fn resolved_pixels(&self) -> impl Iterator<Item = Resolved<'_, C>> + '_ {
+        let palette = self.colors();
+        self.data
+            .iter()
+            .map(move |pixel| Resolved::new(pixel.index(), palette))
+    }
+
+    /// Iterates over the resolved color of every pixel, in row-major order.
+    ///
+    /// # Panics
+    /// * A pixel holds an index that is not in the palette.
+    pub fn resolved_colors(&self) -> impl Iterator<Item = C> + '_ {
+        self.resolved_pixels().map(|resolved| resolved.color())
+    }
+
+    /// Builds a reverse lookup from colors back to indices in this image's palette.
+    ///
+    /// Build this once per operation and reuse it, rather than rescanning the palette per pixel.
+    #[must_use]
+    pub fn palette_map(&self) -> PaletteMap<C> {
+        PaletteMap::new(self.colors())
+    }
+
+    /// Returns a true-color copy of this image with the palette resolved away.
+    ///
+    /// This is the borrowing counterpart of [`Self::flatten_palette`].
+    ///
+    /// # Panics
+    /// * A pixel holds an index that is not in the palette.
+    #[must_use]
+    pub fn to_true_color(&self) -> Image<C> {
+        let palette = self.colors();
+
+        Image {
+            width: self.width,
+            height: self.height,
+            data: self.data.iter().map(|p| p.color(palette)).collect(),
+            format: self.format,
+            overlay: self.overlay,
+            palette: None,
+        }
+    }
+
+    /// Sets the pixel at the given coordinates to the given color, resolving it to a palette index
+    /// according to `resolver`.
+    ///
+    /// This builds a lookup map per call, so prefer [`Self::edit_colors`] when setting many pixels.
+    ///
+    /// # Errors
+    /// * [`Error::ColorNotInPalette`]: `resolver` is [`PaletteResolver::Strict`] and the color is
+    ///   not already in the palette.
+    pub fn set_color(&mut self, x: u32, y: u32, color: C, resolver: PaletteResolver) -> Result<()> {
+        let mut map = self.palette_map();
+        let index = map.resolve(color, resolver)?;
+
+        if map.has_grown() {
+            self.palette = Some(map.into_palette().into());
+        }
+        let position = self.resolve_coordinate(x, y);
+        if let Some(pixel) = self.data.get_mut(position) {
+            *pixel = Paletted8::new(index);
+        }
+        Ok(())
+    }
+
+    /// Runs `f` against a true-color view of this image, then maps the result back onto the
+    /// palette according to `resolver`.
+    ///
+    /// This is how operations that can introduce colors — drawing, compositing, blurring, resizing
+    /// — are applied to a paletted image. They cannot work on indices directly, since interpolating
+    /// or blending two indices is meaningless, so the image is resolved to true color, edited, and
+    /// requantized against the palette with an explicit policy rather than a panic.
+    ///
+    /// `f` may change the image's dimensions; this image is resized to match.
+    ///
+    /// # Errors
+    /// * [`Error::ColorNotInPalette`]: `resolver` is [`PaletteResolver::Strict`] and `f` produced a
+    ///   color that is not in the palette. This image is left unchanged.
+    ///
+    /// # Example
+    /// ```
+    /// # use ril::prelude::*;
+    /// # fn main() -> ril::Result<()> {
+    /// let mut image = Image::<Paletted8<Rgb>>::from_paletted_pixels(
+    ///     4,
+    ///     vec![Rgb::white(), Rgb::black()],
+    ///     &[0; 16],
+    /// );
+    ///
+    /// image.edit_colors(PaletteResolver::Nearest, |image| {
+    ///     image.draw(&Rectangle::at(1, 1).with_size(2, 2).with_fill(Rgb::black()));
+    /// })?;
+    ///
+    /// assert_eq!(image.color_at(1, 1), Rgb::black());
+    /// assert_eq!(image.color_at(0, 0), Rgb::white());
+    /// # Ok(())
+    /// # }
+    /// ```
+    pub fn edit_colors(
+        &mut self,
+        resolver: PaletteResolver,
+        f: impl FnOnce(&mut Image<C>),
+    ) -> Result<()> {
+        let mut flattened = self.to_true_color();
+        f(&mut flattened);
+
+        let mut map = self.palette_map();
+        let data = flattened
+            .data
+            .iter()
+            .map(|&color| map.resolve(color, resolver).map(Paletted8::new))
+            .collect::<Result<Vec<_>>>()?;
+
+        self.width = flattened.width;
+        self.height = flattened.height;
+        self.data = data;
+        if map.has_grown() {
+            self.palette = Some(map.into_palette().into());
+        }
+        Ok(())
+    }
+
+    /// Draws an entity onto this image in color space, resolving the result back to palette indices
+    /// according to `resolver`.
+    ///
+    /// Shorthand for [`Self::edit_colors`] with a single [`Image::draw`] call.
+    ///
+    /// # Errors
+    /// * [`Error::ColorNotInPalette`]: `resolver` is [`PaletteResolver::Strict`] and drawing
+    ///   produced a color that is not in the palette.
+    pub fn draw_colors(&mut self, resolver: PaletteResolver, entity: &impl Draw<C>) -> Result<()> {
+        self.edit_colors(resolver, |image| image.draw(entity))
+    }
+
+    /// Returns how many distinct palette entries this image actually references.
+    ///
+    /// This counts entries, not colors: a palette holding the same color twice counts it twice if
+    /// both indices are used.
+    #[must_use]
+    pub fn used_colors(&self) -> usize {
+        let mut seen = [false; crate::palette::MAX_PALETTE_LEN];
+        for pixel in &self.data {
+            seen[pixel.index() as usize] = true;
+        }
+        seen.iter().filter(|&&used| used).count()
+    }
+
+    /// Drops every palette entry this image does not reference and rewrites the indices to match.
+    ///
+    /// Unlike [`Self::truncate_palette`] this also reclaims unused entries in the middle of the
+    /// palette, so it has to rewrite the index buffer. It never changes how the image looks.
+    ///
+    /// # Example
+    /// ```
+    /// # use ril::prelude::*;
+    /// # fn main() -> ril::Result<()> {
+    /// let mut image = Image::<Paletted8<Rgb>>::from_paletted_pixels(
+    ///     2,
+    ///     vec![Rgb::white(), Rgb::new(1, 2, 3), Rgb::black()],
+    ///     &[0, 2, 2, 0],
+    /// );
+    /// image.shrink_palette();
+    ///
+    /// assert_eq!(image.palette().unwrap(), &[Rgb::white(), Rgb::black()]);
+    /// assert_eq!(image.color_at(1, 0), Rgb::black());
+    /// # Ok(())
+    /// # }
+    /// ```
+    pub fn shrink_palette(&mut self) {
+        let Some(palette) = self.palette.as_deref() else {
+            return;
+        };
+
+        let mut used = vec![false; palette.len()];
+        for pixel in &self.data {
+            if let Some(slot) = used.get_mut(pixel.index() as usize) {
+                *slot = true;
+            }
+        }
+        if used.iter().all(|&used| used) {
+            return;
+        }
+
+        let mut remap = vec![0_u8; palette.len()];
+        let mut compacted = Vec::with_capacity(palette.len());
+        for (old, _) in used.iter().enumerate().filter(|(_, &used)| used) {
+            remap[old] = compacted.len() as u8;
+            compacted.push(palette[old]);
+        }
+
+        for pixel in &mut self.data {
+            *pixel = Paletted8::new(remap.get(pixel.index() as usize).copied().unwrap_or(0));
+        }
+        self.palette = Some(compacted.into());
     }
 }
 
@@ -1428,14 +1774,14 @@ impl Image<Rgba> {
     }
 }
 
-impl<'a> From<Image<PalettedRgb<'a>>> for Image<PalettedRgba<'a>> {
-    fn from(image: Image<PalettedRgb<'a>>) -> Self {
+impl From<Image<Paletted8<Rgb>>> for Image<Paletted8<Rgba>> {
+    fn from(image: Image<Paletted8<Rgb>>) -> Self {
         image.map_palette(Into::into)
     }
 }
 
-impl<'a> From<Image<PalettedRgba<'a>>> for Image<PalettedRgb<'a>> {
-    fn from(image: Image<PalettedRgba<'a>>) -> Self {
+impl From<Image<Paletted8<Rgba>>> for Image<Paletted8<Rgb>> {
+    fn from(image: Image<Paletted8<Rgba>>) -> Self {
         image.map_palette(Into::into)
     }
 }
@@ -1456,8 +1802,8 @@ macro_rules! impl_cast_quantize {
     };
 }
 
-impl_cast_quantize!(Rgb: PalettedRgb<'_>);
-impl_cast_quantize!(Rgba: PalettedRgba<'_>);
+impl_cast_quantize!(Rgb: Paletted8<Rgb>);
+impl_cast_quantize!(Rgba: Paletted8<Rgba>);
 
 macro_rules! impl_cast {
     ($t:ty: $($f:ty)+) => {
@@ -1471,11 +1817,54 @@ macro_rules! impl_cast {
     };
 }
 
-impl_cast!(BitPixel: Luma Rgb Rgba Dynamic PalettedRgb<'_> PalettedRgba<'_>);
-impl_cast!(Luma: BitPixel Rgb Rgba Dynamic PalettedRgb<'_> PalettedRgba<'_>);
-impl_cast!(Rgb: BitPixel Luma Rgba Dynamic PalettedRgb<'_> PalettedRgba<'_>);
-impl_cast!(Rgba: BitPixel Luma Rgb Dynamic PalettedRgb<'_> PalettedRgba<'_>);
-impl_cast!(Dynamic: BitPixel Luma Rgb Rgba PalettedRgb<'_> PalettedRgba<'_>);
+impl_cast!(BitPixel: Luma Rgb Rgba Dynamic);
+impl_cast!(Luma: BitPixel Rgb Rgba Dynamic);
+impl_cast!(Rgb: BitPixel Luma Rgba Dynamic);
+impl_cast!(Rgba: BitPixel Luma Rgb Dynamic);
+impl_cast!(Dynamic: BitPixel Luma Rgb Rgba);
+
+macro_rules! impl_cast_from_paletted {
+    ($($t:ty),+) => {
+        $(
+            impl From<Image<Paletted8<Rgb>>> for Image<$t> {
+                fn from(image: Image<Paletted8<Rgb>>) -> Self {
+                    Image::<Rgb>::from(image).map_pixels(<$t>::from)
+                }
+            }
+            impl From<Image<Paletted8<Rgba>>> for Image<$t> {
+                fn from(image: Image<Paletted8<Rgba>>) -> Self {
+                    Image::<Rgba>::from(image).map_pixels(<$t>::from)
+                }
+            }
+        )+
+    };
+}
+
+impl From<Image<Paletted8<Rgb>>> for Image<Rgb> {
+    fn from(image: Image<Paletted8<Rgb>>) -> Self {
+        image.flatten_palette()
+    }
+}
+
+impl From<Image<Paletted8<Rgba>>> for Image<Rgba> {
+    fn from(image: Image<Paletted8<Rgba>>) -> Self {
+        image.flatten_palette()
+    }
+}
+
+impl From<Image<Paletted8<Rgb>>> for Image<Rgba> {
+    fn from(image: Image<Paletted8<Rgb>>) -> Self {
+        image.flatten_palette().map_pixels(Rgba::from)
+    }
+}
+
+impl From<Image<Paletted8<Rgba>>> for Image<Rgb> {
+    fn from(image: Image<Paletted8<Rgba>>) -> Self {
+        image.flatten_palette().map_pixels(Rgb::from)
+    }
+}
+
+impl_cast_from_paletted!(BitPixel, Luma, Dynamic);
 
 /// Represents an image with multiple channels, called bands.
 ///
@@ -1569,10 +1958,14 @@ impl Banded<(Band, Band, Band, Band)> for Image<Rgba> {
     }
 }
 
-impl<P: Pixel> std::ops::Not for Image<P> {
+impl<P: Pixel> Not for Image<P>
+where
+    P::Color: Not<Output = P::Color>,
+{
     type Output = Self;
 
-    fn not(self) -> Self::Output {
-        self.map_pixels(|p| !p)
+    fn not(mut self) -> Self::Output {
+        self.invert();
+        self
     }
 }

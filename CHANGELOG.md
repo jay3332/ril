@@ -8,6 +8,72 @@ Versions prior to v0.7 are not tagged/released on GitHub.
 ## v0.11 (dev)
 
 ### Breaking Changes
+
+- Paletted pixels no longer store an internal palette reference `&[P]`. The palette belongs to the
+  `Image`, not to each pixel.
+  - `PalettedRgb` and `PalettedRgba` are replaced by a single generic `Paletted8<C: TrueColor>`.
+    Use `Paletted8<Rgb>` and `Paletted8<Rgba>`; `Paletted8<C>` also works for other true colors.
+  - `Paletted8<C>` is one byte wide with no lifetime parameter, so it is `Copy`, `Default`, and
+    constructible from raw bytes. The `Paletted<'p>` lifetime is gone from the entire crate, along
+    with the `unsafe` it forced in `Image::from_paletted_pixels`.
+  - The getter method `Paletted::color` now takes an argument `palette: &[P]`, where you must
+    specify the palette of the image. Prefer `Image::color_at(x, y)`, which has access to both
+    halves and needs no palette argument.
+
+- `Pixel` no longer requires `Not<Output = Self>`. Inverting a bare palette index is meaningless, so
+  inversion is expressed over `Pixel::Color` instead — which is the pixel's own type for true-color
+  pixels and the palette's color type for paletted ones. `Image::invert`, `Image::inverted`, and
+  `!image` now carry a `P::Color: Not<Output = P::Color>` bound, which is satisfied automatically
+  for every true-color pixel type.
+
+- `Image::brighten`, `Image::darken`, `Image::brightened`, and `Image::darkened` now take
+  `<P::Color as Pixel>::Subpixel` rather than `P::Subpixel`, and `Image::hue_rotate[d]` is bound on
+  `P::Color: TrueColor` rather than `P: TrueColor`. These are unchanged for true-color images, where
+  `P::Color` is `P`, and are what let the operations apply to a palette.
+
+- `Image::palette` is now backed by an `Arc<[P::Color]>` instead of a `Box<[P::Color]>`. Cloning an
+  image, or a frame of an animation, now shares the palette rather than copying it. `palette_mut`
+  copies on write, so a mutation through one clone never disturbs the others.
+  `EncoderMetadata::palette` is likewise an `Arc<[P::Color]>`.
+
+### Additions
+
+- Pure per-pixel color operations are now palette-native: `invert`, `brighten`, `darken`, and
+  `hue_rotate` rewrite a paletted image's palette and leave its index buffer untouched. This is
+  `O(palette)` rather than `O(width * height)` — for a 4K image with a 256-color palette that is
+  roughly five orders of magnitude fewer operations — and it is exactly correct rather than
+  panicking, which is what these did before.
+  - `Image::map_colors` exposes this directly, backed by the new `Pixel::map_colors_in_place` hook.
+
+- New `ril::palette` module for operations that can introduce colors the palette does not have —
+  drawing, compositing, blurring, resizing — which now take an explicit policy instead of panicking.
+  - `PaletteResolver::{Strict, Nearest, Grow}` chooses between failing, snapping to the closest
+    existing color, and appending to the palette. `Nearest` is the default.
+  - `PaletteMap` is a reverse color-to-index lookup built once per operation rather than rescanning
+    the palette per pixel: a hash hit for colors already in the palette, and an amortized `O(1)`
+    RGB555 cube lookup for those that are not, in place of a 128-comparison average scan.
+  - `Resolved<'p, C>` is a short-lived pairing of an index with its palette, produced on demand by
+    iterators. It gives the ergonomics of a pixel that carried its own palette reference without
+    the per-pixel storage cost.
+
+- New methods on `Image<Paletted8<C>>`:
+  - `color_at`, `get_color`, `resolved`, `resolved_pixels`, `resolved_colors`, and `to_true_color`
+    for resolving indices to colors.
+  - `set_color`, `edit_colors`, and `draw_colors` for editing in color space under a
+    `PaletteResolver`. `edit_colors` leaves the image untouched if resolution fails.
+  - `used_colors`, `shrink_palette`, and `truncate_palette` for emitting a smaller color table than
+    a full 256 entries. `Image::quantize` now truncates automatically, and the GIF encoder writes
+    only as many color table entries as a frame actually references.
+  - `palette_arc`, `set_palette`, and `shares_palette_with` for sharing one palette across images —
+    a global color table across every frame of an animation stores one palette rather than one per
+    frame, and `shares_palette_with` is an `O(1)` pointer comparison.
+
+### Fixes
+
+- The PNG encoder wrote palette entries in the palette color type's own representation, which
+  produced a corrupt `PLTE` chunk for any palette whose color was not 3 bytes wide. Entries are now
+  normalized to RGB triples.
+
 - Rename the `L` pixel type to `Luma`
   - `ril::pixel::L` is now `ril::pixel::Luma`
   - `ril::pixel::Dynamic::L` is now `ril::pixel::Dynamic::Luma`

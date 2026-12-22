@@ -11,6 +11,7 @@ use std::{
     io::{Read, Write},
     marker::PhantomData,
     num::NonZeroU32,
+    sync::Arc,
     time::Duration,
 };
 
@@ -113,7 +114,14 @@ impl<P: Pixel, W: Write> Encoder<P, W> for PngEncoder<P, W> {
         match metadata.color_type() {
             ColorType::PaletteRgb => {
                 let pal = metadata.palette().expect("no palette for paletted image?");
-                encoder.set_palette(pal.iter().flat_map(Pixel::as_bytes).collect::<Cow<_>>());
+                // PLTE entries are always 3 bytes, so the palette color type is normalized to RGB
+                // rather than written out in its own representation.
+                encoder.set_palette(
+                    pal.iter()
+                        .map(Pixel::as_rgb)
+                        .flat_map(|p| p.as_bytes())
+                        .collect::<Cow<_>>(),
+                );
             }
             ColorType::PaletteRgba => {
                 let pal = metadata.palette().expect("no palette for paletted image?");
@@ -203,7 +211,7 @@ impl<P: Pixel, R: Read> PngDecoder<P, R> {
 fn read_data<P: Pixel>(
     buffer: &[u8],
     info: &png::Info,
-) -> crate::Result<(Vec<P>, Option<Box<[P::Color]>>)> {
+) -> crate::Result<(Vec<P>, Option<Arc<[P::Color]>>)> {
     let color_type: ColorType = info.color_type.into();
     let bit_depth = info.bit_depth as u8;
 
@@ -230,17 +238,14 @@ fn read_data<P: Pixel>(
                 PaletteRepr::Rgba(r, g, b, a) => Dynamic::Rgba(Rgba::new(r, g, b, a)),
             })
             .map(P::Color::from_dynamic)
-            .collect::<Vec<_>>()
-            .into_boxed_slice()
+            .collect::<Arc<[_]>>()
     });
 
     let chunks = buffer.chunks_exact(info.bytes_per_pixel());
     let data = if P::COLOR_TYPE.is_paletted() {
         let palette = palette.as_deref().expect("no palette for paletted image?");
         chunks
-            // SAFETY: considered safe for unartificial types as the safety is upheld by the
-            // crate. Otherwise, safety must be upheld by the user.
-            .map(|idx| unsafe { assume_pixel_from_palette(palette, idx[0]) })
+            .map(|idx| assume_pixel_from_palette(palette, idx[0]))
             .collect::<crate::Result<Vec<_>>>()?
     } else {
         chunks
@@ -310,7 +315,7 @@ impl<P: Pixel, R: Read> ApngFrameIterator<P, R> {
     }
 
     #[allow(clippy::type_complexity)]
-    fn next_frame(&mut self) -> crate::Result<(Vec<P>, Option<Box<[P::Color]>>, png::OutputInfo)> {
+    fn next_frame(&mut self) -> crate::Result<(Vec<P>, Option<Arc<[P::Color]>>, png::OutputInfo)> {
         let buffer = &mut vec![0; self.reader.output_buffer_size()];
         let info = self.reader.next_frame(buffer)?;
         let (data, palette) = read_data(buffer, self.info())?;

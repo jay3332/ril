@@ -67,8 +67,8 @@ Additionally, we also plan to support the following pixel formats:
 | L8 (luminance/grayscale)               | Supported as `Luma`         |
 | LA8 (luminance + alpha)                | Not yet supported           |
 | 1 (single-bit pixel, equivalent to L1) | Supported as `BitPixel`     |
-| Indexed RGB8 (palette)                 | Supported as `PalettedRgb`  |
-| Indexed RGBA8 (palette)                | Supported as `PalettedRgba` |
+| Indexed RGB8 (palette)                 | Supported as `Paletted8<Rgb>`  |
+| Indexed RGBA8 (palette)                | Supported as `Paletted8<Rgba>` |
 
 16-bit pixel formats are currently downscaled to 8-bits. We do plan to
 have actual support 16-bit pixel formats in the future.
