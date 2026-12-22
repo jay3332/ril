@@ -861,15 +861,19 @@ pub(crate) fn pixels_from_indices<P: Pixel>(
     palette: &[P::Color],
     indices: &[u8],
 ) -> Result<Vec<P>> {
-    let lookup = (0..palette.len().min(256))
-        .map(|index| assume_pixel_from_palette(palette, index))
-        .collect::<Result<Vec<P>>>()?;
-
-    let mut out = Vec::with_capacity(indices.len());
-    for &index in indices {
-        out.push(*lookup.get(index as usize).ok_or(InvalidPaletteIndex)?);
+    let Some(max) = indices.iter().copied().max() else {
+        return Ok(Vec::new());
+    };
+    if max as usize >= palette.len() {
+        return Err(InvalidPaletteIndex);
     }
-    Ok(out)
+
+    // With an entry for every possible index, none of them have to be checked again
+    let mut lookup = [assume_pixel_from_palette(palette, 0_usize)?; 256];
+    for (i, pixel) in lookup[..=max as usize].iter_mut().enumerate() {
+        *pixel = assume_pixel_from_palette(palette, i)?;
+    }
+    Ok(indices.iter().map(|&i| lookup[i as usize]).collect())
 }
 
 macro_rules! propagate_data {

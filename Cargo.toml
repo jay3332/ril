@@ -13,12 +13,11 @@ keywords = ["ril", "imaging", "image", "processing", "editing"]
 categories = ["encoding", "graphics", "multimedia", "visualization"]
 
 [dependencies]
+gif = { version = "^0.13", optional = true }
 num-traits = "0.2.19"
 fast_image_resize = { version = "^4.0", optional = true }
-gif = { version = "^0.13", optional = true }
 libwebp-sys2 = { version = "^0.1.11", features = ["1_2", "mux", "demux"], optional = true }
 fontdue = { version = "^0.7", optional = true }
-color_quant = { version = "^1.1", optional = true }
 colorgrad = { version = "^0.6", optional = true, default-features = false }
 
 [features]
@@ -31,7 +30,7 @@ gif = ["dep:gif"]
 webp = ["dep:libwebp-sys2"]
 resize = ["dep:fast_image_resize"]
 text = ["dep:fontdue"]
-quantize = ["dep:color_quant"]
+quantize = []
 gradient = ["dep:colorgrad"]
 static = ["libwebp-sys2?/static"]
 
