@@ -78,7 +78,7 @@ pub struct Mask<'mask, F: Filter> {
 impl<'mask, F: Filter> Mask<'mask, F> {
     /// Creates a new mask filter.
     #[must_use]
-    pub fn new(filter: F, mask: &'mask Image<BitPixel>) -> Self {
+    pub const fn new(filter: F, mask: &'mask Image<BitPixel>) -> Self {
         Self { filter, mask }
     }
 }
