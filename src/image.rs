@@ -7,6 +7,7 @@ use crate::{
     format::ImageFormat,
     palette::{PaletteMap, PaletteResolver, Resolved},
     pixel::*,
+    view::{ImageView, ImageViewMut},
 };
 
 #[cfg(feature = "resize")]
@@ -527,6 +528,84 @@ impl<P: Pixel> Image<P> {
         }
     }
 
+    /// Borrows the entire image as an [`ImageView`]. This is the equivalent of [`Vec::as_slice`].
+    #[inline]
+    #[must_use]
+    pub fn as_view(&self) -> ImageView<'_, P> {
+        ImageView::from_image(self)
+    }
+
+    /// Borrows the entire image as an [`ImageViewMut`]. This is the equivalent of
+    /// [`Vec::as_mut_slice`].
+    #[inline]
+    #[must_use]
+    pub fn as_view_mut(&mut self) -> ImageViewMut<'_, P> {
+        ImageViewMut::from_image(self)
+    }
+
+    /// Returns a view of a part of this image, from `(x1, y1)` up to but not including `(x2, y2)`.
+    /// The pixels are borrowed and not copied.
+    ///
+    /// # Panics
+    /// * The width or height of the bounding box is less than 1.
+    /// * The bounding box extends outside of the image.
+    ///
+    /// # See Also
+    /// * [`Self::get_view`] for a version that does not panic
+    /// * [`Self::crop`] for cropping the image itself
+    ///
+    /// # Example
+    /// ```
+    /// # use ril::prelude::*;
+    /// let image = Image::from_fn(8, 8, |x, y| Rgb::new(x as u8, y as u8, 0));
+    /// let view = image.view(2, 3, 6, 8);
+    ///
+    /// assert_eq!(view.dimensions(), (4, 5));
+    /// assert_eq!(view.pixel(0, 0), &Rgb::new(2, 3, 0));
+    /// ```
+    #[must_use]
+    #[track_caller]
+    pub fn view(&self, x1: u32, y1: u32, x2: u32, y2: u32) -> ImageView<'_, P> {
+        self.as_view().view(x1, y1, x2, y2)
+    }
+
+    /// Returns a view of a part of this image, but only if it is not empty and entirely inside of
+    /// the image. See [`Self::view`] for more information.
+    #[must_use]
+    pub fn get_view(&self, x1: u32, y1: u32, x2: u32, y2: u32) -> Option<ImageView<'_, P>> {
+        self.as_view().get_view(x1, y1, x2, y2)
+    }
+
+    /// Returns a mutable view of a part of this image, from `(x1, y1)` up to but not including
+    /// `(x2, y2)`. Any changes to the view are made to this image.
+    ///
+    /// # Panics
+    /// * The width or height of the bounding box is less than 1.
+    /// * The bounding box extends outside of the image.
+    ///
+    /// # See Also
+    /// * [`Self::get_view_mut`] for a version that does not panic
+    #[must_use]
+    #[track_caller]
+    pub fn view_mut(&mut self, x1: u32, y1: u32, x2: u32, y2: u32) -> ImageViewMut<'_, P> {
+        let dimensions = self.dimensions();
+        self.get_view_mut(x1, y1, x2, y2)
+            .unwrap_or_else(|| crate::view::invalid_region(dimensions, (x1, y1, x2, y2)))
+    }
+
+    /// Returns a mutable view of a part of this image, but only if it is not empty and entirely
+    /// inside of the image. See [`Self::view_mut`] for more information.
+    #[must_use]
+    pub fn get_view_mut(
+        &mut self,
+        x1: u32,
+        y1: u32,
+        x2: u32,
+        y2: u32,
+    ) -> Option<ImageViewMut<'_, P>> {
+        self.as_view_mut().into_view_mut(x1, y1, x2, y2)
+    }
+
     /// Returns the width of the image.
     #[inline]
     #[must_use]
@@ -953,12 +1032,7 @@ impl<P: Pixel> Image<P> {
     ///
     /// This means that the output pixel type must be the same.
     pub fn map_in_place(&mut self, f: impl Fn(u32, u32, &mut P)) {
-        let width = self.width;
-
-        self.data
-            .iter_mut()
-            .zip(0..)
-            .for_each(|(p, i)| f(i % width, i / width, p));
+        self.as_view_mut().map_in_place(f);
     }
 
     /// Returns the image with each row of pixels represented as a slice mapped to the given
@@ -1001,7 +1075,7 @@ impl<P: Pixel> Image<P> {
     /// Sets the encoding format of this image. Note that when saving the file,
     /// an encoding format will still have to be explicitly specified.
     /// This is more or less image metadata.
-    pub fn set_format(&mut self, format: ImageFormat) {
+    pub const fn set_format(&mut self, format: ImageFormat) {
         self.format = format;
     }
 
@@ -1065,11 +1139,7 @@ impl<P: Pixel> Image<P> {
 
     /// Mirrors, or flips this image horizontally (about the y-axis) in place.
     pub fn mirror(&mut self) {
-        let width = self.width();
-
-        self.data
-            .chunks_exact_mut(width as usize)
-            .for_each(<[P]>::reverse);
+        self.as_view_mut().mirror();
     }
 
     /// Takes this image and flips it horizontally (about the y-axis). Useful for method chaining.
@@ -1081,15 +1151,7 @@ impl<P: Pixel> Image<P> {
 
     /// Flips this image vertically (about the x-axis) in place.
     pub fn flip(&mut self) {
-        let (width, height) = (self.width() as usize, self.height() as usize);
-        let (top, bottom) = self.data.split_at_mut(height / 2 * width);
-
-        for (top, bottom) in top
-            .chunks_exact_mut(width)
-            .zip(bottom.rchunks_exact_mut(width))
-        {
-            top.swap_with_slice(bottom);
-        }
+        self.as_view_mut().flip();
     }
 
     /// Takes this image and flips it vertically, or about the x-axis. Useful for method chaining.
@@ -1335,25 +1397,11 @@ impl<P: Pixel> Image<P> {
     ///
     /// # Panics
     /// * The masking image has different dimensions from this image.
-    pub fn mask_alpha(&mut self, mask: &Image<Luma>)
+    pub fn mask_alpha<'a>(&mut self, mask: impl Into<ImageView<'a, Luma>>)
     where
         P: Alpha,
     {
-        assert_eq!(
-            self.dimensions(),
-            mask.dimensions(),
-            "Masking image with dimensions {:?} must have the \
-            same dimensions as this image with dimensions {:?}",
-            mask.dimensions(),
-            self.dimensions()
-        );
-
-        self.data
-            .iter_mut()
-            .zip(mask.data.iter())
-            .for_each(|(pixel, mask)| {
-                *pixel = pixel.with_alpha(mask.value());
-            });
+        self.as_view_mut().mask_alpha(mask);
     }
 
     /// Returns the palette associated with this image as a slice.
