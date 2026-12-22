@@ -83,6 +83,20 @@ fn test_gif_frame_offset_round_trip() -> ril::Result<()> {
 }
 
 #[test]
+fn test_gif_loop_count() -> ril::Result<()> {
+    for (repeat, expected) in [
+        (None, LoopCount::Exactly(1)),
+        (Some(gif::Repeat::Finite(3)), LoopCount::Exactly(3)),
+        (Some(gif::Repeat::Infinite), LoopCount::Infinite),
+    ] {
+        let bytes = partial_gif(repeat);
+        let decoder = ImageSequence::<Rgb>::from_bytes(ImageFormat::Gif, &bytes)?;
+        assert_eq!(decoder.loop_count(), expected);
+    }
+    Ok(())
+}
+
+#[test]
 fn test_gif_rejects_oversized_images() {
     let result = Image::new(70_000, 1, Rgb::black()).encode(ImageFormat::Gif, &mut Vec::new());
 
