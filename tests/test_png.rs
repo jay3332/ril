@@ -151,3 +151,52 @@ fn test_png_decode_16_bit() -> ril::Result<()> {
     assert_eq!(image.data(), [Rgb::new(128, 64, 255)]);
     Ok(())
 }
+
+#[test]
+fn test_png_decode_small_grayscale_depths() -> ril::Result<()> {
+    // The width is not a multiple of 8, so that rows end with padding
+    let bytes = encode_png(
+        (3, 2),
+        png::ColorType::Grayscale,
+        png::BitDepth::One,
+        None,
+        &[0b1010_0000, 0b0110_0000],
+    );
+    let expected = [255, 0, 255, 0, 255, 255];
+
+    let image = Image::<Luma>::from_bytes(ImageFormat::Png, &bytes)?;
+    assert_eq!(image.data(), expected.map(Luma::new));
+    let image = Image::<BitPixel>::from_bytes(ImageFormat::Png, &bytes)?;
+    assert_eq!(image.data(), expected.map(|v| BitPixel::new(v > 0)));
+
+    let bytes = encode_png(
+        (5, 1),
+        png::ColorType::Grayscale,
+        png::BitDepth::Two,
+        None,
+        &[0b0001_1011, 0b1100_0000],
+    );
+    let image = Image::<Luma>::from_bytes(ImageFormat::Png, bytes)?;
+    assert_eq!(image.data(), [0, 85, 170, 255, 255].map(Luma::new));
+    Ok(())
+}
+
+#[test]
+fn test_png_decode_small_palette_depths() -> ril::Result<()> {
+    let (red, green) = (Rgb::new(255, 0, 0), Rgb::new(0, 255, 0));
+    let palette: (&[u8], &[u8]) = (&[255, 0, 0, 0, 255, 0], &[]);
+
+    for (depth, data) in [
+        (png::BitDepth::One, [0b0110_0000, 0b1000_0000]),
+        (png::BitDepth::Two, [0b0001_0100, 0b0100_0000]),
+    ] {
+        let bytes = encode_png((3, 2), png::ColorType::Indexed, depth, Some(palette), &data);
+        let expected = [red, green, green, green, red, red];
+
+        let image = Image::<Rgb>::from_bytes(ImageFormat::Png, &bytes)?;
+        assert_eq!(image.data(), expected);
+        let image = Image::<Paletted8<Rgb>>::from_bytes(ImageFormat::Png, &bytes)?;
+        assert!(image.resolved_colors().eq(expected));
+    }
+    Ok(())
+}
