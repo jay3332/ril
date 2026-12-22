@@ -139,3 +139,35 @@ fn test_invert_keeps_alpha() {
     let paletted = Image::<Paletted8<Rgba>>::from_paletted_pixels(1, vec![color], [0]);
     assert_eq!((!paletted).color_at(0, 0), inverted);
 }
+
+#[test]
+fn test_rgba_blending_is_rounded() {
+    let exact = |base: Rgba, overlay: Rgba| {
+        let [ba, oa] = [base.a, overlay.a].map(|a| f64::from(a) / 255.0);
+        let a = oa + ba * (1.0 - oa);
+        let blend = |b: u8, o: u8| (f64::from(b) * ba * (1.0 - oa) + f64::from(o) * oa) / a;
+        [
+            blend(base.r, overlay.r),
+            blend(base.g, overlay.g),
+            blend(base.b, overlay.b),
+            a * 255.0,
+        ]
+    };
+
+    for base_a in [0, 1, 77, 128, 254, 255] {
+        for overlay_a in [1, 60, 128, 200, 254, 255] {
+            for value in (0..=255).step_by(5) {
+                let base = Rgba::new(value, 255, 3, base_a);
+                let overlay = Rgba::new(255 - value, 255, 250, overlay_a);
+                let Rgba { r, g, b, a } = base.merge(overlay);
+
+                for (actual, exact) in [r, g, b, a].into_iter().zip(exact(base, overlay)) {
+                    assert!(
+                        (f64::from(actual) - exact).abs() < 0.51,
+                        "{base:?} {overlay:?}"
+                    );
+                }
+            }
+        }
+    }
+}
