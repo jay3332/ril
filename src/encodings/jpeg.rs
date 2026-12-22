@@ -126,9 +126,9 @@ impl<P: Pixel, W: Write> Encoder<P, W> for JpegEncoder<P, W> {
         }
 
         let encoder = jpeg_encoder::Encoder::new(
-            self.writer
-                .take()
-                .expect("jpeg cannot encode multiple frames"),
+            self.writer.take().ok_or_else(|| {
+                Error::EncodingError("JPEG cannot encode multiple frames".to_string())
+            })?,
             self.quality,
         );
         encoder.encode(&data, width, height, self.color_type)?;
