@@ -13,17 +13,21 @@
     clippy::similar_names
 )]
 
+#[cfg(feature = "png")]
 pub mod bits;
 #[cfg(feature = "png")]
 pub mod checksum;
 #[cfg(feature = "png")]
 pub mod deflate;
+#[cfg(feature = "png")]
 pub mod huffman;
 #[cfg(feature = "png")]
 pub mod inflate;
+#[cfg(feature = "jpeg")]
+pub mod jpeg;
 #[cfg(feature = "png")]
 pub mod png;
-#[cfg(feature = "png")]
+#[cfg(any(feature = "png", feature = "jpeg"))]
 pub mod simd;
 #[cfg(feature = "png")]
 pub mod unfilter;
