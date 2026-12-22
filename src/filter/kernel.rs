@@ -88,6 +88,20 @@ const fn assert_sigma(sigma: f32) {
     );
 }
 
+/// Returns the normalized weights of one axis of a Gaussian blur.
+///
+/// A Gaussian function never reaches zero, but almost all of it is within three standard deviations.
+pub(super) fn gaussian_weights(sigma: f32) -> Vec<f32> {
+    assert_sigma(sigma);
+
+    let radius = (sigma * 3.0).ceil() as usize;
+    let weights = (0..=radius * 2)
+        .map(|i| gaussian_weight(i, radius, sigma))
+        .collect::<Vec<_>>();
+    let sum = weights.iter().sum::<f64>();
+    weights.into_iter().map(|w| (w / sum) as f32).collect()
+}
+
 /// A kernel with a size that is known at compile time.
 ///
 /// Everything about this can be evaluated at compile time, including blurs and normalization. This

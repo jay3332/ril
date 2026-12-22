@@ -222,3 +222,141 @@ fn test_mask_filter() {
     check_pixels(&filter, &image);
     check_pixels(&Identity, &image);
 }
+
+/// Checks everything that has to be true for every filter that does not change flat images.
+fn check_common(filter: &(impl Filter<Luma, Output = Luma> + Filter<Rgba, Output = Rgba>)) {
+    for (width, height) in SIZES {
+        check_pixels(filter, &sample(width, height, |r, _, _, _| Luma::new(r)));
+        check_pixels(filter, &sample(width, height, Rgba::new));
+
+        for alpha in [255, 77] {
+            let image = Image::new(width, height, Rgba::new(255, 100, 1, alpha));
+            assert!(image.filtered(filter).data() == image.data());
+        }
+    }
+}
+
+#[test]
+fn test_filters_preserve_flat_images_and_match_single_pixels() {
+    check_common(&BoxBlur::new(0));
+    check_common(&BoxBlur::new(2));
+    check_common(&BoxBlur::new(40));
+    check_common(&GaussianBlur::new(0.0));
+    check_common(&GaussianBlur::new(0.7));
+    check_common(&GaussianBlur::new(12.0));
+    check_common(&UnsharpMask::new(1.0, 1.5).with_threshold(4));
+    check_common(&Median::new(0));
+    check_common(&Median::new(1));
+    check_common(&Median::new(3));
+    check_common(&Median::new(40));
+}
+
+/// Makes sure that no channels differ by more than 1, which is only due to rounding.
+fn assert_close(actual: &Image<Rgba>, expected: &Image<Rgba>) {
+    for (actual, expected) in actual.data().iter().zip(expected.data()) {
+        let (a, b) = (actual.as_rgba_tuple(), expected.as_rgba_tuple());
+        let close = |a: u8, b: u8| a.abs_diff(b) <= 1;
+        assert!(
+            close(a.0, b.0) && close(a.1, b.1) && close(a.2, b.2) && close(a.3, b.3),
+            "{a:?} {b:?}"
+        );
+    }
+}
+
+#[test]
+fn test_blurs_match_convolutions() {
+    for (width, height) in SIZES {
+        // Colors are imprecise when there is almost no alpha, so do not test that here
+        let image = sample(width, height, |r, g, b, a| Rgba::new(r, g, b, a | 128));
+
+        let kernel = StaticKernel::<7, 7>::box_blur();
+        let expected = image.filtered(&Convolution::new(kernel));
+        assert_close(&image.filtered(&BoxBlur::new(3)), &expected);
+
+        let kernel = StaticKernel::<11, 11>::gaussian(1.5);
+        let expected = image.filtered(&Convolution::new(kernel));
+        assert_close(&image.filtered(&GaussianBlur::new(1.5)), &expected);
+    }
+}
+
+#[test]
+fn test_box_blur_with_largest_radius() {
+    let image = Image::new(3, 2, Rgba::white());
+    let blurred = image.filtered(&BoxBlur::new(BoxBlur::MAX_RADIUS));
+    assert_eq!(blurred.data(), image.data());
+}
+
+#[test]
+fn test_median_matches_sorting() {
+    for (width, height) in SIZES {
+        let image = sample(width, height, |r, g, b, _| Rgb::new(r, g, b));
+        for radius in [1, 2, 5] {
+            let clamp = |i: u32, max: u32| i.saturating_sub(radius).min(max - 1);
+            let expected = Image::from_fn(width, height, |x, y| {
+                let size = radius * 2 + 1;
+                let mut channels = [Vec::new(), Vec::new(), Vec::new()];
+                for (i, j) in (0..size).flat_map(|i| (0..size).map(move |j| (i, j))) {
+                    let Rgb { r, g, b } = *image.pixel(clamp(x + i, width), clamp(y + j, height));
+                    channels[0].push(r);
+                    channels[1].push(g);
+                    channels[2].push(b);
+                }
+                let [r, g, b] = channels.map(|mut values| {
+                    values.sort_unstable();
+                    values[values.len() / 2]
+                });
+                Rgb::new(r, g, b)
+            });
+            assert!(image.filtered(&Median::new(radius)).data() == expected.data());
+        }
+    }
+}
+
+#[test]
+fn test_median_ignores_color_of_transparent_pixels() {
+    // Only one out of three pixels is visible
+    let image = Image::from_fn(9, 9, |x, _| {
+        if x % 3 == 0 {
+            Rgba::new(200, 0, 0, 255)
+        } else {
+            Rgba::new(0, 200, 0, 0)
+        }
+    });
+    let filtered = image.filtered(&Median::new(2));
+    assert_eq!(filtered.pixel(4, 4), &Rgba::new(200, 0, 0, 0));
+}
+
+#[test]
+fn test_sobel() {
+    // There is a vertical edge in the middle
+    let image = Image::from_fn(6, 4, |x, _| Rgba::new(if x < 3 { 0 } else { 20 }, 7, 0, 99));
+    let edges = image.filtered(&Sobel);
+    for (x, pixel) in edges.rows().flat_map(|row| row.iter().enumerate()) {
+        let expected = if x == 2 || x == 3 { 80 } else { 0 };
+        assert_eq!(pixel, &Rgba::new(expected, 0, 0, 99));
+    }
+
+    let image = sample(9, 7, |r, _, _, _| Luma::new(r));
+    check_pixels(&Sobel, &image);
+}
+
+#[test]
+fn test_unsharp_mask() {
+    let image = Image::from_fn(8, 1, |x, _| Luma::new(if x < 4 { 100 } else { 110 }));
+
+    let values = |image: Image<Luma>| image.data().iter().map(Luma::value).collect::<Vec<_>>();
+    let sharpened = values(image.filtered(&UnsharpMask::new(1.0, 1.0)));
+    // The difference along the edge is increased, but nothing changes further away from it
+    assert!(sharpened[3] < 100 && sharpened[4] > 110);
+    assert_eq!((sharpened[0], sharpened[7]), (100, 110));
+
+    // The difference to the blurred image is less than the threshold
+    let filter = UnsharpMask::new(1.0, 1.0).with_threshold(6);
+    assert_eq!(values(image.filtered(&filter)), values(image));
+}
+
+#[test]
+#[should_panic(expected = "sigma must be positive")]
+fn test_invalid_sigma() {
+    let _ = GaussianBlur::new(f32::NAN);
+}

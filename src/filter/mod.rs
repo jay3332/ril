@@ -3,6 +3,19 @@
 //! Use [`Image::filtered`] and [`Image::apply_filter`] to apply a filter to an image, or the methods
 //! on views with the same names to only filter a part of one.
 //!
+//! | Filter                       | Effect                                                       |
+//! |------------------------------|--------------------------------------------------------------|
+//! | [`GaussianBlur`]             | Smooth blur                                                  |
+//! | [`BoxBlur`]                  | Blur that takes the same time for any radius                 |
+//! | [`Median`]                   | Removes noise without blurring edges                         |
+//! | [`Convolution::sharpen`]     | Sharpens the smallest details                                |
+//! | [`UnsharpMask`]              | Sharpens details of any size                                 |
+//! | [`Sobel`]                    | Finds edges                                                  |
+//! | [`Convolution::edges`]       | Finds edges, including thin lines and noise                  |
+//! | [`Convolution::emboss`]      | Makes an image look like it is raised from its surface       |
+//! | [`Convolution`]              | Anything else that is a weighted sum of the pixels around it |
+//! | [`Mask`]                     | Only applies another filter where a mask is on               |
+//!
 //! # Convolutions
 //! [`Convolution`] applies any [`Kernel`], which is a matrix of weights:
 //!
@@ -26,11 +39,15 @@
 //! [`Image::filtered`]: crate::Image::filtered
 //! [`Image::apply_filter`]: crate::Image::apply_filter
 
+mod blur;
 mod convolution;
 mod kernel;
+mod median;
 
-pub use convolution::Convolution;
+pub use blur::{BoxBlur, GaussianBlur, UnsharpMask};
+pub use convolution::{Convolution, Sobel};
 pub use kernel::{DynamicKernel, Kernel, StaticKernel};
+pub use median::Median;
 
 use crate::{BitPixel, Image, ImageView, Pixel};
 

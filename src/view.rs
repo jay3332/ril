@@ -825,10 +825,10 @@ impl<'img, P: Pixel> ImageViewMut<'img, P> {
     /// # fn main() -> ril::Result<()> {
     /// let mut image = Image::<Rgb>::open("sample.png")?;
     ///
-    /// // Only sharpen a part of the image
+    /// // Only blur a part of the image
     /// image
     ///     .view_mut(64, 64, 128, 128)
-    ///     .apply_filter(&Convolution::sharpen(1.0));
+    ///     .apply_filter(&GaussianBlur::new(5.0));
     /// # Ok(())
     /// # }
     /// ```
