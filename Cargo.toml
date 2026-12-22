@@ -15,23 +15,23 @@ categories = ["encoding", "graphics", "multimedia", "visualization"]
 [dependencies]
 num-traits = "0.2.19"
 fast_image_resize = { version = "^4.0", optional = true }
-libwebp-sys2 = { version = "^0.1.11", features = ["1_2", "mux", "demux"], optional = true }
 fontdue = { version = "^0.7", optional = true }
 colorgrad = { version = "^0.6", optional = true, default-features = false }
 
 [features]
 default = ["resize", "text", "quantize", "gradient"]
-all-pure = ["resize", "png", "jpeg", "gif", "text", "quantize", "gradient"]
-all = ["all-pure", "webp"]
+all = ["resize", "png", "jpeg", "gif", "webp", "text", "quantize", "gradient"]
+# These only exist for compatibility, as some features used to depend on native libraries
+all-pure = ["all"]
+static = []
 png = []
 jpeg = []
 gif = []
-webp = ["dep:libwebp-sys2"]
+webp = []
 resize = ["dep:fast_image_resize"]
 text = ["dep:fontdue"]
 quantize = []
 gradient = ["dep:colorgrad"]
-static = ["libwebp-sys2?/static"]
 
 [dev-dependencies]
 criterion = "^0.4"
@@ -64,6 +64,11 @@ harness = false
 [[bench]]
 path = "benches/resize_comparison.rs"
 name = "resize_comparison"
+harness = false
+
+[[bench]]
+path = "benches/codec_comparison.rs"
+name = "codec_comparison"
 harness = false
 
 [package.metadata.docs.rs]

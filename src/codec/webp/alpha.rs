@@ -1,6 +1,6 @@
-//! Decodes the transparency of lossy images, which is stored as an image of its own.
+//! Reads and writes the transparency of lossy images, which is stored as an image of its own.
 
-use super::lossless;
+use super::{lossless, lossless_encode};
 use crate::codec::{bits::BitReader, DecodeResult};
 
 /// Returns the alpha value of every pixel.
@@ -53,4 +53,13 @@ fn add_left(row: &mut [u8]) {
         left = left.wrapping_add(*value);
         *value = left;
     }
+}
+
+/// Encodes the alpha value of every pixel without losing any precision.
+pub fn encode(alpha: impl Iterator<Item = u8>, width: usize, height: usize) -> Vec<u8> {
+    let pixels = alpha.map(|value| [0, value, 0, 255]).collect::<Vec<_>>();
+    // Images already have better filters than the ones that exist only for this, so these are not used
+    let mut out = vec![1];
+    out.extend(lossless_encode::encode_stream(&pixels, width, height, 30.0));
+    out
 }
