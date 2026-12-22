@@ -1,10 +1,11 @@
 //! Encloses most drawing implementations and drawable objects.
 
 use crate::{
-    fill::{Fill, IntoFill},
+    fill::{Fill, IntoFill, SolidFill},
     view::{ImageView, ImageViewMut},
     BitPixel, OverlayMode, Pixel,
 };
+use std::ops::Range;
 
 /// A common trait for all objects able to be drawn on an image.
 ///
@@ -717,9 +718,12 @@ impl<F: IntoFill> Polygon<F> {
 
             intersections.sort_unstable();
             intersections.chunks_exact(2).for_each(|range| {
-                for x in range[0]..=range[1] {
-                    fill.plot(image, x as u32, y as u32, overlay);
-                }
+                fill.plot_row(
+                    image,
+                    range[0] as u32..range[1] as u32 + 1,
+                    y as u32,
+                    overlay,
+                );
             });
             intersections.clear();
         });
@@ -941,9 +945,7 @@ impl<F: IntoFill> Draw<F::Pixel> for Rectangle<F> {
         // Draw the fill first
         if let Some(ref fill) = self.fill {
             for y in y1..y2 {
-                for x in x1..x2 {
-                    fill.plot(image, x, y, overlay);
-                }
+                fill.plot_row(image, x1..x2, y, overlay);
             }
         }
 
@@ -952,18 +954,19 @@ impl<F: IntoFill> Draw<F::Pixel> for Rectangle<F> {
         // normal though and I do plan to fix it, for example calculating border bounds first and
         // only filling in pixels that are not in those bounds.
         if let Some((inner, outer, color)) = self.border.as_ref().map(Border::bounds) {
+            let color = SolidFill::new(color);
+            // The border could start outside of the image
+            let (left, top) = (x1.saturating_sub(outer), y1.saturating_sub(outer));
+
             // Top and bottom border
-            for y in (y1 - outer..y1 + inner).chain(y2 - inner..y2 + outer) {
-                for x in x1..x2 {
-                    image.overlay_pixel_with_mode(x, y, color, overlay);
-                }
+            for y in (top..y1 + inner).chain(y2 - inner..y2 + outer) {
+                color.plot_row(image, x1..x2, y, overlay);
             }
 
             // Left and right border
-            for x in (x1 - outer..x1 + inner).chain(x2 - inner..x2 + outer) {
-                for y in y1 - outer..y2 + outer {
-                    image.overlay_pixel_with_mode(x, y, color, overlay);
-                }
+            for y in top..y2 + outer {
+                color.plot_row(image, left..x1 + inner, y, overlay);
+                color.plot_row(image, x2 - inner..x2 + outer, y, overlay);
             }
         }
     }
@@ -1109,6 +1112,24 @@ impl<F: IntoFill> Ellipse<F> {
         self
     }
 
+    /// Draws every row of the ellipse, given half of the width of each row starting from the center.
+    /// Negative widths are not drawn.
+    #[allow(clippy::cast_possible_wrap)]
+    fn fill_rows(&self, image: &mut ImageViewMut<'_, F::Pixel>, half_widths: &[i32]) {
+        let (h, k) = (self.position.0 as i32, self.position.1 as i32);
+        let fill = self.fill.as_ref().unwrap();
+        let overlay = self.overlay.unwrap_or_else(|| image.overlay_mode());
+
+        for (dy, &half_width) in (0..).zip(half_widths) {
+            let row = clamp_row(h - half_width, h + half_width);
+            // Rows above the image wrap around to a coordinate that is outside of the image
+            fill.plot_row(image, row.clone(), (k + dy) as u32, overlay);
+            if dy > 0 {
+                fill.plot_row(image, row, (k - dy) as u32, overlay);
+            }
+        }
+    }
+
     // Used when there is no border
     #[allow(clippy::cast_possible_wrap)]
     fn rasterize_filled_circle(&self, image: &mut ImageViewMut<'_, F::Pixel>) {
@@ -1118,30 +1139,16 @@ impl<F: IntoFill> Ellipse<F> {
         let mut y = radius;
         let mut p = 1 - radius;
 
-        let (h, k) = self.position;
-        let (h, k) = (h as i32, k as i32);
-
-        #[allow(unused_variables)] // rust knows this, but the external linter doesn't
-        let fill = self.fill.as_ref().unwrap();
-        #[allow(unused_variables)] // rust knows this, but the external linter doesn't
-        let overlay = self.overlay.unwrap_or_else(|| image.overlay_mode());
-
-        macro_rules! line {
-            ($from:expr, $to:expr, $y:expr) => {{
-                let y = $y as u32;
-
-                // The circle could start to the left of the image
-                for x in ($from.max(0))..=($to) {
-                    fill.plot(image, x as u32, y, overlay);
-                }
-            }};
-        }
+        // The same row can be reached multiple times, of which the widest one is used
+        let mut half_widths = vec![-1; radius as usize + 1];
+        let mut line = |x: i32, y: i32| {
+            let half_width = &mut half_widths[y as usize];
+            *half_width = x.max(*half_width);
+        };
 
         while x <= y {
-            line!(h - x, h + x, k + y);
-            line!(h - y, h + y, k + x);
-            line!(h - x, h + x, k - y);
-            line!(h - y, h + y, k - x);
+            line(x, y);
+            line(y, x);
 
             x += 1;
             if p < 0 {
@@ -1151,15 +1158,13 @@ impl<F: IntoFill> Ellipse<F> {
                 p += 2 * (x - y) + 1;
             }
         }
+
+        self.fill_rows(image, &half_widths);
     }
 
     // Used when there is no border
     #[allow(clippy::cast_possible_wrap, clippy::cast_precision_loss)]
     fn rasterize_filled_ellipse(&self, image: &mut ImageViewMut<'_, F::Pixel>) {
-        let (ch, k) = self.position;
-        #[allow(unused_variables)] // rust knows this, but the external linter doesn't
-        let (ch, k) = (ch as i32, k as i32);
-
         let (w, h) = self.radii;
         let (w, h) = (w as i32, h as i32);
         let (w2, h2) = (w * w, h * h);
@@ -1169,24 +1174,12 @@ impl<F: IntoFill> Ellipse<F> {
         let mut px = 0;
         let mut py = 2 * w2 * y;
 
-        #[allow(unused_variables)] // rust knows this, but the external linter doesn't
-        let fill = self.fill.as_ref().unwrap();
-        #[allow(unused_variables)] // rust knows this, but the external linter doesn't
-        let overlay = self.overlay.unwrap_or_else(|| image.overlay_mode());
-
-        macro_rules! line {
-            ($from:expr, $to:expr, $y:expr) => {{
-                let y = ($y) as u32;
-
-                for x in ($from)..=($to) {
-                    fill.plot(image, x as u32, y, overlay);
-                }
-            }};
-            ($x:expr, $y:expr) => {{
-                line!(ch - $x, ch + $x, k + $y);
-                line!(ch - $x, ch + $x, k - $y);
-            }};
-        }
+        // The same row can be reached multiple times, of which the widest one is used
+        let mut half_widths = vec![-1; h as usize + 1];
+        let mut line = |x: i32, y: i32| {
+            let half_width = &mut half_widths[y as usize];
+            *half_width = x.max(*half_width);
+        };
 
         let mut p = 0.25_f32.mul_add(w2 as f32, (h2 - w2 * h) as f32);
         while px < py {
@@ -1201,7 +1194,7 @@ impl<F: IntoFill> Ellipse<F> {
                 p += (h2 + px - py) as f32;
             }
 
-            line!(x, y);
+            line(x, y);
         }
 
         p = (h2 as f32).mul_add((x as f32 + 0.5).powi(2), (w2 * (y - 1).pow(2)) as f32)
@@ -1218,121 +1211,140 @@ impl<F: IntoFill> Ellipse<F> {
                 p += (w2 + px - py) as f32;
             }
 
-            line!(x, y);
+            line(x, y);
         }
+
+        self.fill_rows(image, &half_widths);
     }
 
-    // Standard, slower brute force algorithm that iterates through all pixels
+    /// Draws an ellipse that has a border.
+    ///
+    /// The functions determine whether a point, relative to the center, is part of the ellipse, is
+    /// surrounded by the border, and is not past the border. The left and right half are symmetrical,
+    /// so only the point where the result changes has to be found for each row.
     #[allow(clippy::cast_possible_wrap)]
-    fn render_circle(&self, image: &mut ImageViewMut<'_, F::Pixel>) {
-        let (h, k) = self.position;
-        let (h, k) = (h as i32, k as i32);
+    fn render_rows(
+        &self,
+        image: &mut ImageViewMut<'_, F::Pixel>,
+        border: &Border<F::Pixel>,
+        is_filled: impl Fn(i32, i32) -> bool,
+        is_surrounded: impl Fn(i32, i32) -> bool,
+        is_within: impl Fn(i32, i32) -> bool,
+    ) {
+        let (h, k) = (self.position.0 as i32, self.position.1 as i32);
+        let (_, outer, color) = border.bounds();
+        let (width, height) = ((self.radii.0 + outer) as i32, (self.radii.1 + outer) as i32);
+        let overlay = self.overlay.unwrap_or_else(|| image.overlay_mode());
+        let color = SolidFill::new(color);
+
+        for dy in -height..=height {
+            let y = (k + dy) as u32;
+            if y >= image.height() {
+                continue;
+            }
+
+            let outside = first_outside(width, |dx| is_within(dx, dy));
+            let surrounded = first_outside(width, |dx| is_surrounded(dx, dy)).min(outside);
+            if surrounded == 0 {
+                color.plot_row(
+                    image,
+                    clamp_row(h - outside + 1, h + outside - 1),
+                    y,
+                    overlay,
+                );
+            } else {
+                color.plot_row(
+                    image,
+                    clamp_row(h - outside + 1, h - surrounded),
+                    y,
+                    overlay,
+                );
+                color.plot_row(
+                    image,
+                    clamp_row(h + surrounded, h + outside - 1),
+                    y,
+                    overlay,
+                );
+            }
+
+            if let Some(ref fill) = self.fill {
+                let outside = first_outside(width, |dx| is_filled(dx, dy));
+                fill.plot_row(
+                    image,
+                    clamp_row(h - outside + 1, h + outside - 1),
+                    y,
+                    overlay,
+                );
+            }
+        }
+    }
+
+    #[allow(clippy::cast_possible_wrap)]
+    fn render_circle(&self, image: &mut ImageViewMut<'_, F::Pixel>, border: &Border<F::Pixel>) {
         let r = self.radii.0 as i32;
-        let r2 = r * r;
+        let (inner, outer, _) = border.bounds();
+        let (inner, outer) = (r - inner as i32, r + outer as i32);
+        let (r2, i2, o2) = (r * r, inner * inner, outer * outer);
 
-        let (mut x1, mut y1) = (h - r, k - r);
-        let (mut x2, mut y2) = (h + r, k + r);
-
-        let overlay = self.overlay.unwrap_or_else(|| image.overlay_mode());
-        let border = self
-            .border
-            .as_ref()
-            .map(Border::bounds)
-            .map(|(inner, outer, color)| {
-                let inner = inner as i32;
-                let outer = outer as i32;
-
-                x1 -= outer;
-                y1 -= outer;
-                x2 += outer;
-                y2 += outer;
-
-                let inner = r - inner;
-                let outer = r + outer;
-                (inner * inner, outer * outer, color)
-            });
-
-        for y in y1..=y2 {
-            for x in x1..=x2 {
-                let dx = x - h;
-                let dy = y - k;
-                let d2 = dx * dx + dy * dy;
-
-                if let Some((i2, o2, color)) = border {
-                    if d2 >= i2 && d2 <= o2 {
-                        image.overlay_pixel_with_mode(x as u32, y as u32, color, overlay);
-                    }
-                }
-
-                // Inside or on the circle
-                if d2 <= r2 {
-                    if let Some(ref fill) = self.fill {
-                        fill.plot(image, x as u32, y as u32, overlay);
-                    }
-                }
-            }
-        }
+        self.render_rows(
+            image,
+            border,
+            |dx, dy| dx * dx + dy * dy <= r2,
+            |dx, dy| dx * dx + dy * dy < i2,
+            |dx, dy| dx * dx + dy * dy <= o2,
+        );
     }
 
-    // Standard, slower brute force algorithm that iterates through all pixels
-    #[allow(clippy::cast_possible_wrap, clippy::cast_precision_loss)]
-    fn render_ellipse(&self, image: &mut ImageViewMut<'_, F::Pixel>) {
-        let (h, k) = self.position;
-        let (h, k) = (h as i32, k as i32);
-        let (a, b) = self.radii;
-        let (a, b) = (a as i32, b as i32);
-        let (a2, b2) = ((a * a) as f32, (b * b) as f32);
+    #[allow(
+        clippy::cast_possible_wrap,
+        clippy::cast_precision_loss,
+        clippy::neg_cmp_op_on_partial_ord,
+        clippy::nonminimal_bool
+    )]
+    fn render_ellipse(&self, image: &mut ImageViewMut<'_, F::Pixel>, border: &Border<F::Pixel>) {
+        let (a, b) = (self.radii.0 as i32, self.radii.1 as i32);
+        let (inner, outer, _) = border.bounds();
+        let (inner, outer) = (inner as i32, outer as i32 - 1);
 
-        let (mut x1, mut y1) = (h - a, k - b);
-        let (mut x2, mut y2) = (h + a, k + b);
+        let distance = |a: i32, b: i32| {
+            let (a2, b2) = ((a * a) as f32, (b * b) as f32);
+            move |dx: i32, dy: i32| (dx * dx) as f32 / a2 + (dy * dy) as f32 / b2
+        };
+        let fill = distance(a, b);
+        let inner = distance(a - inner, b - inner);
+        let outer = distance(a + outer, b + outer);
 
-        let overlay = self.overlay.unwrap_or_else(|| image.overlay_mode());
-        let border = self
-            .border
-            .as_ref()
-            .map(Border::bounds)
-            .map(|(inner, outer, color)| {
-                let inner = inner as i32;
-                let outer = outer as i32;
+        self.render_rows(
+            image,
+            border,
+            |dx, dy| fill(dx, dy) <= 1.0,
+            // This is NaN for the center if the border has no hole, which has to be surrounded
+            |dx, dy| !(inner(dx, dy) >= 1.0),
+            |dx, dy| outer(dx, dy) <= 1.0,
+        );
+    }
+}
 
-                x1 -= outer;
-                y1 -= outer;
-                x2 += outer;
-                y2 += outer;
+/// Turns inclusive bounds into the range of pixels in a row, without those left of the image.
+const fn clamp_row(from: i32, to: i32) -> Range<u32> {
+    let from = if from < 0 { 0 } else { from };
+    let end = if to < from { from } else { to + 1 };
+    from as u32..end as u32
+}
 
-                let (ia, oa) = (a - inner, a + outer - 1);
-                let (ib, ob) = (b - inner, b + outer - 1);
-
-                (
-                    (ia * ia) as f32,
-                    (oa * oa) as f32,
-                    (ib * ib) as f32,
-                    (ob * ob) as f32,
-                    color,
-                )
-            });
-
-        for y in y1..=y2 {
-            for x in x1..=x2 {
-                let dx = x - h;
-                let dy = y - k;
-                let dx2 = (dx * dx) as f32;
-                let dy2 = (dy * dy) as f32;
-
-                if let Some((ia2, oa2, ib2, ob2, color)) = border {
-                    if dx2 / ia2 + dy2 / ib2 >= 1. && dx2 / oa2 + dy2 / ob2 <= 1. {
-                        image.overlay_pixel_with_mode(x as u32, y as u32, color, overlay);
-                    }
-                }
-
-                if let Some(ref fill) = self.fill {
-                    if dx2 / a2 + dy2 / b2 <= 1.0 {
-                        fill.plot(image, x as u32, y as u32, overlay);
-                    }
-                }
-            }
+/// Returns the first distance for which the function returns false, or `max + 1` if there is none.
+/// The function must not return true for anything after that.
+fn first_outside(max: i32, is_inside: impl Fn(i32) -> bool) -> i32 {
+    let (mut start, mut end) = (0, max + 1);
+    while start < end {
+        let middle = start + (end - start) / 2;
+        if is_inside(middle) {
+            start = middle + 1;
+        } else {
+            end = middle;
         }
     }
+    start
 }
 
 impl<F: IntoFill> Draw<F::Pixel> for Ellipse<F> {
@@ -1346,20 +1358,12 @@ impl<F: IntoFill> Draw<F::Pixel> for Ellipse<F> {
             "ellipse must have non-zero radii, have you called .with_size() yet?"
         );
 
-        if self.border.is_none() {
-            if self.radii.0 == self.radii.1 {
-                self.rasterize_filled_circle(image);
-            } else {
-                self.rasterize_filled_ellipse(image);
-            }
-
-            return;
-        }
-
-        if self.radii.0 == self.radii.1 {
-            self.render_circle(image);
-        } else {
-            self.render_ellipse(image);
+        let is_circle = self.radii.0 == self.radii.1;
+        match self.border {
+            Some(ref border) if is_circle => self.render_circle(image, border),
+            Some(ref border) => self.render_ellipse(image, border),
+            None if is_circle => self.rasterize_filled_circle(image),
+            None => self.rasterize_filled_ellipse(image),
         }
     }
 }
@@ -1480,9 +1484,7 @@ impl<P: Pixel> Draw<P> for Paste<'_, '_, P> {
                     *target = target.overlay(*pixel, overlay);
                 }
             }
-            for (target, pixel) in unmasked.iter_mut().zip(&source[masked.len()..]) {
-                *target = target.overlay(*pixel, overlay);
-            }
+            P::overlay_row(unmasked, &source[masked.len()..], overlay);
         }
     }
 }

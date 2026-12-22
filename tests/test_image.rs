@@ -254,3 +254,79 @@ fn test_shapes_are_cut_off_at_the_top_left() {
     check(|x, y| Line::new((x, y), (x + 5, y), color).with_thickness(6));
     check(|x, y| Line::new((x, y), (x, y + 5), color).with_thickness(6));
 }
+
+#[test]
+fn test_translucent_shapes_are_blended_once() {
+    let (base, color) = (Rgba::new(200, 100, 0, 255), Rgba::new(0, 50, 255, 99));
+    let blended = base.merge(color);
+    let image = || Image::new(80, 80, base).with_overlay_mode(OverlayMode::Merge);
+
+    for shape in [
+        Ellipse::circle(40, 40, 30),
+        Ellipse::circle(5, 70, 30),
+        Ellipse::new().with_position(40, 40).with_radii(35, 20),
+        Ellipse::new().with_position(70, 10).with_radii(12, 30),
+    ] {
+        let image = image().with(&shape.with_fill(color));
+        assert!(image.data().contains(&blended));
+        assert!(image.data().iter().all(|p| *p == base || *p == blended));
+    }
+}
+
+#[test]
+fn test_rectangle_border_past_the_edges() {
+    let (black, white) = (Rgb::black(), Rgb::white());
+    let border = Border::new(white, 2).with_position(BorderPosition::Outset);
+    let image = Image::new(10, 10, black).with(
+        &Rectangle::at(1, 1)
+            .with_size(5, 5)
+            .with_fill(black)
+            .with_border(border),
+    );
+
+    let is_border = |x, y| x < 8 && y < 8 && !((1..6).contains(&x) && (1..6).contains(&y));
+    for (x, y) in (0..10).flat_map(|y| (0..10).map(move |x| (x, y))) {
+        let expected = if is_border(x, y) { white } else { black };
+        assert_eq!(image.pixel(x, y), &expected, "at ({x}, {y})");
+    }
+}
+
+#[test]
+fn test_overlaying_rows_matches_single_pixels() {
+    // Longer than the blocks that are merged at once, where some of them are entirely opaque
+    let base = Image::from_fn(150, 2, |x, y| {
+        let alpha = if x < 70 && y == 0 {
+            255
+        } else {
+            (x * 3 + y) as u8
+        };
+        Rgba::new((x * 7) as u8, (x * 5) as u8, x as u8, alpha)
+    });
+    let other = Image::from_fn(150, 2, |x, y| {
+        Rgba::new(x as u8, (y * 99) as u8, (x * 11) as u8, (x * 13) as u8)
+    });
+
+    for mode in [OverlayMode::Replace, OverlayMode::Merge] {
+        let pasted = base
+            .clone()
+            .with_overlay_mode(mode)
+            .with(&Paste::new(&other));
+        let color = Rgba::new(9, 200, 77, 150);
+        let filled = base.clone().with_overlay_mode(mode);
+        let filled = filled.with(&Rectangle::at(0, 0).with_size(150, 2).with_fill(color));
+
+        for (x, y) in (0..2).flat_map(|y| (0..150).map(move |x| (x, y))) {
+            let pixel = *base.pixel(x, y);
+            assert_eq!(*pasted.pixel(x, y), pixel.overlay(*other.pixel(x, y), mode));
+            assert_eq!(*filled.pixel(x, y), pixel.overlay(color, mode));
+        }
+    }
+}
+
+#[test]
+fn test_luminance() {
+    assert_eq!(Rgb::white().luminance(), 255);
+    assert_eq!(Rgb::black().luminance(), 0);
+    assert_eq!(Rgb::new(255, 0, 0).luminance(), 76);
+    assert_eq!(Rgb::new(10, 200, 30).luminance(), 123);
+}

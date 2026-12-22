@@ -39,6 +39,7 @@ use std::{
     fs::File,
     io::{BufWriter, Write},
     num::NonZeroU32,
+    ops::Range,
     path::Path,
     sync::Arc,
 };
@@ -743,6 +744,16 @@ impl<'img, P: Pixel> ImageViewMut<'img, P> {
         self.data
             .chunks_mut(self.stride)
             .map(move |row| &mut row[..width])
+    }
+
+    /// Returns the pixels in the given range of a row. Anything outside of the view is left out.
+    pub(crate) fn row_range_mut(&mut self, x: Range<u32>, y: u32) -> &mut [P] {
+        let end = x.end.min(self.width());
+        if y >= self.height() || x.start >= end {
+            return &mut [];
+        }
+        let start = y as usize * self.stride;
+        &mut self.data[start + x.start as usize..start + end as usize]
     }
 
     /// Sets every pixel in the view to the given pixel.
