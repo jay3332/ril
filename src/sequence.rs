@@ -244,7 +244,7 @@ impl<P: Pixel> ImageSequence<P> {
     /// Decodes the image sequence with the explicitly given image encoding from the raw byte
     /// reader.
     ///
-    /// This decodes frames lazily as an iterator. Call [`DynamicFrameIterator::into_sequence`] to
+    /// This decodes frames lazily as an iterator. Call [`FrameIterator::into_sequence`] to
     /// collect all frames greedily into an [`ImageSequence`].
     ///
     /// If the image sequence is a single-frame static image or if the encoding format does not
@@ -264,22 +264,11 @@ impl<P: Pixel> ImageSequence<P> {
 
     /// Decodes an image sequence from the given read stream of bytes, inferring its encoding.
     ///
-    /// This decodes frames lazily as an iterator. Call [`DynamicFrameIterator::into_sequence`] to
+    /// This decodes frames lazily as an iterator. Call [`FrameIterator::into_sequence`] to
     /// collect all frames greedily into an [`ImageSequence`].
     ///
     /// If the image sequence is a single-frame static image or if the encoding format does not
     /// support animated images, this will just return an image sequence containing one frame.
-    ///
-    /// # Note
-    /// The bound on `bytes` includes `Write` due to a Rust limitation. This will be looked into
-    /// in the future to not require `Write`.
-    ///
-    /// If you are limited by this trait bound, you can either specify the image format manually
-    /// using [`from_read`][Self::from_read], or you can try using [`ImageFormat::infer_encoding`]
-    /// along with [`from_read`][Self::from_read] manually instead. If you are able to use
-    /// [`from_bytes`][Self::from_bytes] instead, which takes a byte slice instead of a `Read`
-    /// stream, you can either that or [`from_bytes_inferred`][Self::from_bytes_inferred], too,
-    /// which does not require a `Write` bound either.
     ///
     /// # Errors
     /// * [`DecodingError`][crate::Error::DecodingError]: The image could not be decoded, maybe it
@@ -335,10 +324,9 @@ impl<P: Pixel> ImageSequence<P> {
     /// Decodes an image sequence from the given byte slice, inferring its encoding.
     /// Could be useful in conjunction with the `include_bytes!` macro.
     ///
-    /// This is more efficient than [`from_read_inferred`][Self::from_read_inferred], and can act as
-    /// a workaround for bypassing the `Write` trait bound.
+    /// This is more efficient than [`from_read_inferred`][Self::from_read_inferred].
     ///
-    /// This decodes frames lazily as an iterator. Call [`DynamicFrameIterator::into_sequence`] to
+    /// This decodes frames lazily as an iterator. Call [`FrameIterator::into_sequence`] to
     /// collect all frames greedily into an [`ImageSequence`].
     ///
     /// If the image sequence is a single-frame static image or if the encoding format does not
@@ -367,7 +355,7 @@ impl<P: Pixel> ImageSequence<P> {
     /// Opens a file from the given path and decodes it, returning an iterator over its frames.
     ///
     /// The encoding of the image is automatically inferred. You can explicitly pass in an encoding
-    /// by using the [`from_read`] method.
+    /// by using the [`from_read`][Self::from_read] method.
     ///
     /// # Note
     /// Unlike the inference of [`Image::open`] this does **not** infer from raw bytes if inferring
@@ -421,7 +409,7 @@ impl<P: Pixel> ImageSequence<P> {
     /// You should only use this method if the filename is dynamic, or if you do not know the
     /// desired encoding before runtime.
     ///
-    /// See [`save`] for more information on how saving works.
+    /// See [`save`][Self::save] for more information on how saving works.
     ///
     /// # Errors
     /// * Could not infer encoding format.

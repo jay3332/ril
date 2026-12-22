@@ -338,7 +338,7 @@ impl<P: Pixel> Image<P> {
     /// Decodes an image with the explicitly given image encoding from the given bytes.
     /// Could be useful in conjunction with the `include_bytes!` macro.
     ///
-    /// Currently, this is not any different from [`from_read`].
+    /// Currently, this is not any different from [`from_read`][Self::from_read].
     ///
     /// # Errors
     /// * `DecodingError`: The image could not be decoded, maybe it is corrupt.
@@ -361,7 +361,7 @@ impl<P: Pixel> Image<P> {
     /// Decodes an image from the given bytes, inferring its encoding.
     /// Could be useful in conjunction with the `include_bytes!` macro.
     ///
-    /// This is more efficient than [`from_read_inferred`].
+    /// This is more efficient than [`from_read_inferred`][Self::from_read_inferred].
     ///
     /// # Errors
     /// * `DecodingError`: The image could not be decoded, maybe it is corrupt.
@@ -389,7 +389,7 @@ impl<P: Pixel> Image<P> {
     /// Opens a file from the given path and decodes it into an image.
     ///
     /// The encoding of the image is automatically inferred. You can explicitly pass in an encoding
-    /// by using the [`from_read`] method.
+    /// by using the [`from_read`][Self::from_read] method.
     ///
     /// # Errors
     /// * `DecodingError`: The image could not be decoded, maybe it is corrupt.
@@ -1526,7 +1526,7 @@ impl<P: Pixel> Image<P> {
     /// * Unable to quantize the image.
     ///
     /// # See Also
-    /// * [`Quantizer`] - Implementation of the core quantizer. Use this for more fine-grained
+    /// * [`Quantizer`][crate::Quantizer] - Implementation of the core quantizer. Use this for more fine-grained
     ///   control over the quantization process, such as adjusting the quantization speed.
     #[must_use = "the image is consumed by this method and returns a new image"]
     pub fn quantize<T>(self, palette_size: u8) -> Image<T>

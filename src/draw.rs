@@ -779,13 +779,15 @@ impl<F: IntoFill> Draw<F::Pixel> for Polygon<F> {
 /// A rectangle.
 ///
 /// # Note
-/// You must specify a width and height for the rectangle with something such as [`with_size`].
+/// You must specify a width and height for the rectangle with something such as
+/// [`with_size`][Self::with_size].
 /// If you don't, a panic will be raised during drawing. You can also try using
-/// [`from_bounding_box`] to create a rectangle from a bounding box, which automatically fills
-/// in the size.
+/// [`from_bounding_box`][Self::from_bounding_box] to create a rectangle from a bounding box, which
+/// automatically fills in the size.
 ///
 /// Additionally, a panic will be raised during drawing if you do not specify either a fill color
-/// or a border. these can be set with [`with_fill`] and [`with_border`] respectively.
+/// or a border. These can be set with [`with_fill`][Self::with_fill] and
+/// [`with_border`][Self::with_border] respectively.
 #[derive(Clone, Debug)]
 pub struct Rectangle<F: IntoFill> {
     /// The position of the rectangle. The top-left corner of the rectangle will be rendered at
@@ -832,8 +834,8 @@ impl<F: IntoFill> Rectangle<F> {
     /// Creates a new rectangle at the specified coordinates with default values.
     ///
     /// # Note
-    /// You must explicitly set the size of the rectangle with [`with_size`]. If no size is set
-    /// before drawing, you will receive a panic.
+    /// You must explicitly set the size of the rectangle with [`with_size`][Self::with_size]. If no
+    /// size is set before drawing, you will receive a panic.
     #[must_use]
     pub fn at(x: u32, y: u32) -> Self {
         Self::default().with_position(x, y)

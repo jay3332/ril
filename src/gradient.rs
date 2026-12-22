@@ -218,7 +218,7 @@ macro_rules! gradient_methods {
         }
 
         /// Adds a color to the gradient, automatically calculating its position. See the documentation
-        /// for [`Self.colors`] for more information of how colors are normalized.
+        /// for [`Self::colors`] for more information of how colors are normalized.
         ///
         /// # See Also
         /// * [`Self::push_color_at`] for adding a color at a specific position.
@@ -227,7 +227,7 @@ macro_rules! gradient_methods {
         }
 
         /// Takes this gradient and adds a color to the gradient, automatically calculating its position.
-        /// See the documentation for [`Self.colors`] for more information of how colors are normalized.
+        /// See the documentation for [`Self::colors`] for more information of how colors are normalized.
         ///
         /// # See Also
         /// * [`Self::with_color_at`] for adding a color at a specific position.
@@ -264,7 +264,7 @@ macro_rules! gradient_methods {
 
         /// Extends the colors of this gradient with those specified in the given iterator.
         /// The positions of the colors will be automatically calculated. See the documentation for
-        /// [`Self.colors`] for more information of how colors are normalized.
+        /// [`Self::colors`] for more information of how colors are normalized.
         ///
         /// # See Also
         /// * [`Self::extend_with_positions`] for adding colors at specific positions.

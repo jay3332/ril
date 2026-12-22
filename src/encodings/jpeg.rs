@@ -49,7 +49,7 @@ impl JpegEncoderOptions {
     /// Make sure `quality` is at most 100.
     ///
     /// # See Also
-    /// * [`with_quality`] for the safe, checked version of this method.
+    /// * [`with_quality`][Self::with_quality] for the safe, checked version of this method.
     #[must_use]
     pub const unsafe fn with_quality_unchecked(mut self, quality: u8) -> Self {
         self.quality = quality;

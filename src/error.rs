@@ -64,8 +64,8 @@ pub enum Error {
     /// Received an unsupported color type when trying to create a pixel from raw data.
     ///
     /// This occurs when the color type is not supported by the pixel type. This is almost
-    /// always fixed by switching the pixel type to [`Dynamic`] then using [`Image::convert`]
-    /// to convert the image into your desired type.
+    /// always fixed by switching the pixel type to [`Dynamic`][crate::Dynamic] then using
+    /// [`Image::convert`][crate::Image::convert] to convert the image into your desired type.
     UnsupportedColorType,
 
     /// An error occured when trying to read a file or when trying to write to a file.
