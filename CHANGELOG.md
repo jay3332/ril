@@ -178,6 +178,8 @@ Versions prior to v0.7 are not tagged/released on GitHub.
 - The `all` and `all-pure` features now enable the `gradient` feature
 - Add `Rgb[a]::from_u32`
 
+- `Image::inverted` is no longer deprecated, since it is easier to read than `!image` when chaining methods
+
 ### Fixes
 
 - WebP images are no longer decoded by a version of libwebp that is vulnerable to CVE-2023-4863
