@@ -346,10 +346,10 @@ where
             .fold(E::ZERO, |acc, n| acc.saturating_add(n));
 
         for entry in self.kernel.iter_mut().flat_map(|row| row.iter_mut()) {
-            *entry = if sum != E::ZERO {
-                *entry / sum
-            } else {
+            *entry = if sum == E::ZERO {
                 E::ZERO
+            } else {
+                *entry / sum
             };
         }
     }
