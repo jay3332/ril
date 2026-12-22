@@ -198,8 +198,12 @@ impl<P: Pixel, W: Write> Encoder<P, W> for PngEncoder<P, W> {
         };
 
         if let Some(delay) = frame.delay() {
-            self.writer
-                .set_frame_delay(delay.as_millis() as u16, 1000)?;
+            let (numerator, denominator) = u16::try_from(delay.as_millis()).map_or_else(
+                // Too long for millisecond precision
+                |_| (delay.as_secs().try_into().unwrap_or(u16::MAX), 1),
+                |millis| (millis, 1000),
+            );
+            self.writer.set_frame_delay(numerator, denominator)?;
         }
         if let Some(disposal) = frame.disposal() {
             self.writer.set_dispose_op(match disposal {
@@ -400,7 +404,9 @@ impl<P: Pixel, R: Read> Iterator for ApngFrameIterator<P, R> {
 
         Some(Ok(Frame::from_image(inner)
             .with_delay(fc.map_or_else(Duration::default, |f| {
-                Duration::from_secs_f64(f64::from(f.delay_num) / f64::from(f.delay_den))
+                // The specification defines a denominator of 0 as 100
+                let denominator = if f.delay_den == 0 { 100 } else { f.delay_den };
+                Duration::from_secs_f64(f64::from(f.delay_num) / f64::from(denominator))
             }))
             .with_disposal(fc.map_or_else(
                 DisposalMethod::default,

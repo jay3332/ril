@@ -240,3 +240,21 @@ fn test_png_bit_pixel_round_trip() -> ril::Result<()> {
     assert_eq!(decoded.data(), image.data());
     Ok(())
 }
+
+#[test]
+fn test_apng_zero_delay_denominator() -> ril::Result<()> {
+    let mut bytes = Vec::new();
+    let mut encoder = png::Encoder::new(&mut bytes, 1, 1);
+    encoder.set_animated(1, 0).unwrap();
+    encoder.set_frame_delay(5, 0).unwrap();
+    let mut writer = encoder.write_header().unwrap();
+    writer.write_image_data(&[0]).unwrap();
+    writer.finish().unwrap();
+
+    let mut frames = ImageSequence::<Luma>::from_bytes(ImageFormat::Png, &bytes)?;
+    assert_eq!(
+        frames.next().unwrap()?.delay(),
+        std::time::Duration::from_millis(50)
+    );
+    Ok(())
+}
