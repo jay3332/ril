@@ -9,12 +9,8 @@ pub fn decode(data: &[u8], width: usize, height: usize) -> DecodeResult<Vec<u8>>
     let mut out = match flags & 3 {
         0 => data.get(..width * height).ok_or(lossless::END)?.to_vec(),
         1 => {
-            let mut out = Vec::with_capacity(width * height);
             let mut reader = BitReader::new(data);
-            lossless::decode_stream(&mut reader, width, height, |row| {
-                out.extend(row.iter().map(|pixel| pixel[1]));
-            })?;
-            out
+            lossless::decode_stream(&mut reader, width, height, lossless::Layout::Green)?
         }
         _ => return Err("unknown compression of the alpha channel"),
     };

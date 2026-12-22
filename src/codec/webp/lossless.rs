@@ -4,7 +4,7 @@ use super::transform::Transform;
 use crate::codec::{
     bits::BitReader,
     huffman::{for_each_code, is_complete},
-    DecodeResult,
+    simd, DecodeResult,
 };
 
 pub const END: &str = "unexpected end of image data";
@@ -57,6 +57,15 @@ struct Group {
     pairs: Option<usize>,
     /// The color that all literals have, except for the green channel, if there only is a single one.
     constant: Option<Rgba>,
+}
+
+impl Group {
+    /// Returns the color of all pixels if there is only one, for which nothing is stored.
+    fn single_color(&self, tables: &Tables) -> Option<Rgba> {
+        let [r, _, b, a] = self.constant.filter(|_| self.green.max_len == 0)?;
+        let green = tables.0[self.green.start] >> 16;
+        Some([r, u8::try_from(green).ok()?, b, a])
+    }
 }
 
 /// Every entry consists of the symbol in the upper 16 bits, and the length of the code in the lower ones.
@@ -378,6 +387,11 @@ impl PixelDecoder {
                 let end = ((block_x + 1) << self.block_bits).min(self.width);
                 (self.groups[block as usize], y * self.width + end)
             };
+            if let Some(color) = group.single_color(&self.tables) {
+                self.pixels[self.position..end].fill(color);
+                self.position = end;
+                continue;
+            }
             let bits = [group.green, group.red, group.blue, group.alpha]
                 .map(|table| table.max_len)
                 .iter()
@@ -525,7 +539,7 @@ impl PixelDecoder {
 
 /// Reads the rest of a length or distance.
 #[inline(always)]
-fn read_value(reader: &mut BitReader<'_>, code: u32) -> usize {
+const fn read_value(reader: &mut BitReader<'_>, code: u32) -> usize {
     if code < 4 {
         return code as usize + 1;
     }
@@ -614,11 +628,7 @@ fn read_transforms(
                     5..=16 => 1,
                     _ => 0,
                 };
-                transforms.push(Transform::Palette {
-                    bits,
-                    palette,
-                    width: current_width,
-                });
+                transforms.push(Transform::palette(bits, &palette, current_width));
                 current_width = current_width.div_ceil(1 << bits);
             }
         }
@@ -626,33 +636,81 @@ fn read_transforms(
     Ok((transforms, current_width))
 }
 
-/// Decodes an image without a header, and calls the function with every row of it.
+/// Which channels of an image are needed.
+#[derive(Copy, Clone, Debug, PartialEq, Eq)]
+pub enum Layout {
+    Rgba,
+    Rgb,
+    /// This is where the transparency of lossy images is stored.
+    Green,
+}
+
+impl Layout {
+    const fn channels(self) -> usize {
+        match self {
+            Self::Rgba => 4,
+            Self::Rgb => 3,
+            Self::Green => 1,
+        }
+    }
+
+    fn write(self, row: &[Rgba], out: &mut [u8]) {
+        match self {
+            Self::Rgba => out.copy_from_slice(row.as_flattened()),
+            Self::Rgb => {
+                let (mut chunks, mut out) = (row.chunks_exact(8), out.chunks_exact_mut(24));
+                for (chunk, out) in (&mut chunks).zip(&mut out) {
+                    let channels = simd::deinterleave_4(chunk.as_flattened().try_into().unwrap());
+                    simd::interleave(channels, out.try_into().unwrap());
+                }
+                let rest = out.into_remainder().chunks_exact_mut(3);
+                for (out, pixel) in rest.zip(chunks.remainder()) {
+                    out.copy_from_slice(&pixel[..3]);
+                }
+            }
+            Self::Green => {
+                for (out, pixel) in out.iter_mut().zip(row) {
+                    *out = pixel[1];
+                }
+            }
+        }
+    }
+}
+
+/// Decodes an image without a header.
 pub fn decode_stream(
     reader: &mut BitReader<'_>,
     width: usize,
     height: usize,
-    mut f: impl FnMut(&[Rgba]),
-) -> DecodeResult<()> {
+    layout: Layout,
+) -> DecodeResult<Vec<u8>> {
     let (mut transforms, inner_width) = read_transforms(reader, width, height)?;
     let mut decoder = PixelDecoder::new(reader, inner_width, height, true)?;
-    if transforms.is_empty() {
+    decoder.decode_until(reader, inner_width * height)?;
+    let mut pixels = decoder.pixels;
+
+    // Pixels never become larger, so the memory can be reused unless there are multiple of them in each one.
+    // This is a lot faster, as the first use of memory is slow.
+    let row_len = width * layout.channels();
+    let mut out = (inner_width < width).then(|| vec![0; row_len * height]);
+    if !transforms.is_empty() || layout != Layout::Rgba {
+        let mut row = vec![[0; 4]; width];
         for y in 0..height {
-            decoder.decode_until(reader, (y + 1) * width)?;
-            f(&decoder.pixels[y * width..][..width]);
+            row[..inner_width].copy_from_slice(&pixels[y * inner_width..][..inner_width]);
+            for transform in transforms.iter_mut().rev() {
+                transform.undo(&mut row, y);
+            }
+            let out = out
+                .as_deref_mut()
+                .unwrap_or_else(|| pixels.as_flattened_mut());
+            layout.write(&row, &mut out[y * row_len..][..row_len]);
         }
-        return Ok(());
     }
 
-    let mut row = vec![[0; 4]; width];
-    for y in 0..height {
-        decoder.decode_until(reader, (y + 1) * inner_width)?;
-        row[..inner_width].copy_from_slice(&decoder.pixels[y * inner_width..][..inner_width]);
-        for transform in transforms.iter_mut().rev() {
-            transform.undo(&mut row, y);
-        }
-        f(&row);
-    }
-    Ok(())
+    let mut out = out.unwrap_or_else(|| pixels.into_flattened());
+    out.truncate(row_len * height);
+    out.shrink_to_fit();
+    Ok(out)
 }
 
 /// The size of an image, and whether any of it could be transparent.

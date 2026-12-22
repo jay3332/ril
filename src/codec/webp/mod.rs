@@ -6,9 +6,9 @@ mod lossless;
 mod lossy;
 mod transform;
 
-use super::{bits::BitReader, simd, DecodeResult};
+use super::{bits::BitReader, DecodeResult};
 pub use container::{Container, FrameInfo, ImageParts};
-use lossless::{Info, Rgba};
+use lossless::{Info, Layout};
 
 /// The pixels of an image, with 4 channels if there is transparency and 3 otherwise.
 #[derive(Debug)]
@@ -19,22 +19,6 @@ pub struct Pixels {
     pub data: Vec<u8>,
 }
 
-/// Adds the first 3 channels of pixels.
-fn add_rgb(out: &mut Vec<u8>, row: &[Rgba]) {
-    let mut chunks = row.chunks_exact(8);
-    for chunk in &mut chunks {
-        let mut rgb = [0; 24];
-        simd::interleave(
-            simd::deinterleave_4(chunk.as_flattened().try_into().unwrap()),
-            &mut rgb,
-        );
-        out.extend_from_slice(&rgb);
-    }
-    for pixel in chunks.remainder() {
-        out.extend_from_slice(&pixel[..3]);
-    }
-}
-
 fn decode_lossless(data: &[u8]) -> DecodeResult<Pixels> {
     let mut reader = BitReader::new(data);
     let Info {
@@ -42,20 +26,12 @@ fn decode_lossless(data: &[u8]) -> DecodeResult<Pixels> {
         height,
         has_alpha,
     } = lossless::read_header(&mut reader)?;
-    let channels = if has_alpha { 4 } else { 3 };
-    let mut out = Vec::with_capacity(width * height * channels);
-    lossless::decode_stream(&mut reader, width, height, |row| {
-        if has_alpha {
-            out.extend_from_slice(row.as_flattened());
-        } else {
-            add_rgb(&mut out, row);
-        }
-    })?;
+    let layout = if has_alpha { Layout::Rgba } else { Layout::Rgb };
     Ok(Pixels {
         width: width as u32,
         height: height as u32,
         has_alpha,
-        data: out,
+        data: lossless::decode_stream(&mut reader, width, height, layout)?,
     })
 }
 

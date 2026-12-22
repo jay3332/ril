@@ -24,7 +24,8 @@ pub enum Transform {
     /// Pixels are indices into a palette. There are `1 << bits` of them in each pixel that was stored.
     Palette {
         bits: u32,
-        palette: Vec<Rgba>,
+        /// All pixels that each value stands for.
+        colors: Vec<Rgba>,
         width: usize,
     },
 }
@@ -37,6 +38,20 @@ impl Transform {
             modes: blocks.iter().map(|block| block[1] & 15).collect(),
             above: vec![[0; 4]; width + 1],
             current: vec![[0; 4]; width + 1],
+        }
+    }
+
+    /// The palette always has to have 256 colors.
+    pub fn palette(bits: u32, palette: &[Rgba], width: usize) -> Self {
+        let index_bits = 8 >> bits;
+        let mask = (1 << index_bits) - 1;
+        let colors = (0..256).flat_map(|value| {
+            (0..1 << bits).map(move |x| palette[value >> (x * index_bits) & mask])
+        });
+        Self::Palette {
+            bits,
+            colors: colors.collect(),
+            width,
         }
     }
 
@@ -68,23 +83,15 @@ impl Transform {
             }
             Self::Palette {
                 bits,
-                palette,
+                colors,
                 width,
             } => {
-                let palette: &[Rgba; 256] = palette[..].try_into().unwrap();
-                if *bits == 0 {
-                    for pixel in &mut row[..*width] {
-                        *pixel = palette[pixel[1] as usize];
-                    }
-                    return;
-                }
-                // Going backwards makes sure that nothing is overwritten before it is used
-                let index_bits = 8 >> *bits;
-                let mask = (1 << index_bits) - 1;
-                for x in (0..*width).rev() {
-                    let packed = row[x >> *bits][1] as usize;
-                    let shift = (x & ((1 << *bits) - 1)) * index_bits;
-                    row[x] = palette[packed >> shift & mask];
+                let row = &mut row[..*width];
+                match bits {
+                    0 => expand::<1>(row, colors),
+                    1 => expand::<2>(row, colors),
+                    2 => expand::<4>(row, colors),
+                    _ => expand::<8>(row, colors),
                 }
             }
             Self::Predict {
@@ -124,6 +131,25 @@ impl Transform {
                 std::mem::swap(above, current);
             }
         }
+    }
+}
+
+/// Replaces every value at the start of the row by the pixels it stands for.
+fn expand<const COUNT: usize>(row: &mut [Rgba], colors: &[Rgba]) {
+    let get = |value: Rgba| -> &[Rgba; COUNT] {
+        let start = value[1] as usize * COUNT;
+        colors[start..].first_chunk().unwrap()
+    };
+    // Going backwards makes sure that nothing is overwritten before it is used
+    let count = row.len() / COUNT;
+    let rest = row.len() % COUNT;
+    if rest > 0 {
+        let pixels = get(row[count]);
+        row[count * COUNT..].copy_from_slice(&pixels[..rest]);
+    }
+    for i in (0..count).rev() {
+        let pixels = get(row[i]);
+        row[i * COUNT..][..COUNT].copy_from_slice(pixels);
     }
 }
 
