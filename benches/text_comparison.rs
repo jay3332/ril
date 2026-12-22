@@ -1,3 +1,4 @@
+use ab_glyph::{Font as _, FontRef};
 use criterion::{criterion_group, criterion_main, Criterion};
 use ril::prelude::*;
 use std::time::Duration;
@@ -18,24 +19,31 @@ pub fn bench_text_rendering(c: &mut Criterion) {
         b.iter(|| {
             TextSegment::new(&font, sample, Rgba::new(0, 0, 0, 255))
                 .with_position(5, 5)
+                // This is what imageproc does as well
+                .with_overlay_mode(OverlayMode::Merge)
                 .draw(&mut image.as_view_mut());
         })
     });
 
     c.bench_function("text_rendering (image-rs + imageproc)", |b| {
         let mut image = image::RgbaImage::from_pixel(8192, 128, image::Rgba([255, 255, 255, 255]));
-        let font = rusttype::Font::try_from_bytes(bytes).unwrap();
+        let font = FontRef::try_from_slice(bytes).unwrap();
+        // ril specifies the size of an em, while this is the height of the font
+        let scale = 20.0 * font.height_unscaled() / font.units_per_em().unwrap();
 
         b.iter(|| {
-            imageproc::drawing::draw_text_mut(
-                &mut image,
-                image::Rgba([0, 0, 0, 255]),
-                5,
-                5,
-                rusttype::Scale::uniform(20.0),
-                &font,
-                sample,
-            );
+            // imageproc does not support multiple lines
+            for (line, y) in sample.lines().zip((5..).step_by(24)) {
+                imageproc::drawing::draw_text_mut(
+                    &mut image,
+                    image::Rgba([0, 0, 0, 255]),
+                    5,
+                    y,
+                    scale,
+                    &font,
+                    line,
+                );
+            }
         })
     });
 
