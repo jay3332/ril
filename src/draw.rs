@@ -1451,20 +1451,32 @@ impl<P: Pixel> Draw<P> for Paste<'_, '_, P> {
         let overlay = self.overlay.unwrap_or(image.overlay);
         let mask = self.mask.as_ref();
 
-        // These are exclusive bounds
-        let (x2, y2) = (x1 + w, y1 + h);
+        let image = &mut *image;
+        let (width, height) = image.dimensions();
+        if x1 >= width || y1 >= height {
+            return;
+        }
+        // Anything outside of the target image is cut off
+        let (w, h) = (w.min(width - x1) as usize, h.min(height - y1) as usize);
 
-        for (y, i) in (y1..y2).zip(0..) {
-            for (x, j) in (x1..x2).zip(0..) {
-                if !mask
-                    .and_then(|mask| mask.get_pixel(j, i).map(BitPixel::value))
-                    .unwrap_or(true)
-                {
-                    continue;
+        let targets = image
+            .data
+            .chunks_exact_mut(width as usize)
+            .skip(y1 as usize)
+            .map(|row| &mut row[x1 as usize..][..w]);
+
+        for (i, (target, source)) in targets.zip(self.image.rows()).take(h).enumerate() {
+            // Pixels that the mask does not cover are not masked
+            let mask = mask.and_then(|mask| mask.rows().nth(i)).unwrap_or(&[]);
+            let (masked, unmasked) = target.split_at_mut(mask.len().min(w));
+
+            for ((target, pixel), mask) in masked.iter_mut().zip(source).zip(mask) {
+                if mask.value() {
+                    *target = target.overlay(*pixel, overlay);
                 }
-                if let Some(pixel) = self.image.get_pixel(j, i) {
-                    image.overlay_pixel_with_mode(x, y, *pixel, overlay);
-                }
+            }
+            for (target, pixel) in unmasked.iter_mut().zip(&source[masked.len()..]) {
+                *target = target.overlay(*pixel, overlay);
             }
         }
     }
