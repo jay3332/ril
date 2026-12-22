@@ -200,3 +200,35 @@ fn test_paste_with_mask() {
         [0, 0, 0, 0, 0, 9, 0, 9, 0, 0, 9, 0].map(Luma::new)
     );
 }
+
+#[test]
+fn test_rotate_flip_and_crop() {
+    // Larger than, and not a multiple of, the block size used for rotations
+    let (width, height) = (70, 45);
+    let image = Image::from_fn(width, height, |x, y| Rgb::new(x as u8, y as u8, 1));
+    let check = |actual: Image<Rgb>, dimensions, source: &dyn Fn(u32, u32) -> (u32, u32)| {
+        let (w, h) = dimensions;
+        let expected = Image::from_fn(w, h, |x, y| {
+            let (x, y) = source(x, y);
+            *image.pixel(x, y)
+        });
+        assert_eq!(actual.dimensions(), dimensions);
+        assert_eq!(actual.data(), expected.data());
+    };
+
+    let size = image.dimensions();
+    check(image.clone().rotated(90), (height, width), &|x, y| {
+        (y, height - 1 - x)
+    });
+    check(image.clone().rotated(180), size, &|x, y| {
+        (width - 1 - x, height - 1 - y)
+    });
+    check(image.clone().rotated(270), (height, width), &|x, y| {
+        (width - 1 - y, x)
+    });
+    check(image.clone().flipped(), size, &|x, y| (x, height - 1 - y));
+    check(image.clone().mirrored(), size, &|x, y| (width - 1 - x, y));
+    check(image.clone().cropped(3, 5, 60, 41), (57, 36), &|x, y| {
+        (x + 3, y + 5)
+    });
+}

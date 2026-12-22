@@ -1020,13 +1020,16 @@ impl<P: Pixel> Image<P> {
             self.dimensions(),
         );
 
-        self.data = self
-            .pixels()
-            .skip(y1 as usize)
-            .zip(y1..y2)
-            .flat_map(|(row, _)| &row[x1 as usize..x2 as usize])
-            .copied()
-            .collect();
+        let old_width = self.width() as usize;
+        let (width, height) = ((x2 - x1) as usize, (y2 - y1) as usize);
+
+        // Rows only ever move towards the start, so this can be done in place
+        for row in 0..height {
+            let start = (y1 as usize + row) * old_width + x1 as usize;
+            self.data.copy_within(start..start + width, row * width);
+        }
+        self.data.truncate(width * height);
+        self.data.shrink_to_fit();
 
         self.width = NonZeroU32::new(x2 - x1).unwrap();
         self.height = NonZeroU32::new(y2 - y1).unwrap();
@@ -1057,8 +1060,15 @@ impl<P: Pixel> Image<P> {
 
     /// Flips this image vertically (about the x-axis) in place.
     pub fn flip(&mut self) {
-        self.mirror();
-        self.rotate_180();
+        let (width, height) = (self.width() as usize, self.height() as usize);
+        let (top, bottom) = self.data.split_at_mut(height / 2 * width);
+
+        for (top, bottom) in top
+            .chunks_exact_mut(width)
+            .zip(bottom.rchunks_exact_mut(width))
+        {
+            top.swap_with_slice(bottom);
+        }
     }
 
     /// Takes this image and flips it vertically, or about the x-axis. Useful for method chaining.
@@ -1068,12 +1078,32 @@ impl<P: Pixel> Image<P> {
         self
     }
 
-    fn rotate_iterator(&self) -> impl DoubleEndedIterator<Item = P> + '_ {
-        (0..self.width() as usize).flat_map(move |i| {
-            (0..self.height() as usize)
-                .map(move |j| self.data[j * self.width() as usize + i])
-                .rev()
-        })
+    /// Moves every pixel to the index returned by `f`, which is given its coordinates, and swaps the
+    /// width and height.
+    fn transpose_with(&mut self, f: impl Fn(usize, usize) -> usize) {
+        // Rows of the source are columns of the output. Working in small blocks keeps both of them
+        // in the CPU cache.
+        const BLOCK_SIZE: usize = 32;
+
+        let (width, height) = (self.width() as usize, self.height() as usize);
+        let mut out = vec![self.data[0]; self.data.len()];
+
+        for (block_y, rows) in self.data.chunks(width * BLOCK_SIZE).enumerate() {
+            for block_x in (0..width).step_by(BLOCK_SIZE) {
+                let end = (block_x + BLOCK_SIZE).min(width);
+
+                for (y, row) in rows.chunks_exact(width).enumerate() {
+                    let y = block_y * BLOCK_SIZE + y;
+                    for (x, &pixel) in (block_x..end).zip(&row[block_x..end]) {
+                        out[f(x, y)] = pixel;
+                    }
+                }
+            }
+        }
+
+        debug_assert_eq!(out.len(), width * height);
+        self.data = out;
+        std::mem::swap(&mut self.width, &mut self.height);
     }
 
     /// Rotates this image by 90 degrees clockwise, or 270 degrees counterclockwise, in place.
@@ -1083,8 +1113,8 @@ impl<P: Pixel> Image<P> {
     /// - [`Self::rotated`] for the above method which does operate in-place - useful for method
     ///   chaining
     pub fn rotate_90(&mut self) {
-        self.data = self.rotate_iterator().collect();
-        std::mem::swap(&mut self.width, &mut self.height);
+        let height = self.height() as usize;
+        self.transpose_with(|x, y| x * height + (height - 1 - y));
     }
 
     /// Rotates this image by 180 degrees in place.
@@ -1104,8 +1134,8 @@ impl<P: Pixel> Image<P> {
     /// - [`Self::rotated`] for the above method which does operate in-place - useful for method
     ///   chaining
     pub fn rotate_270(&mut self) {
-        self.data = self.rotate_iterator().rev().collect();
-        std::mem::swap(&mut self.width, &mut self.height);
+        let (width, height) = (self.width() as usize, self.height() as usize);
+        self.transpose_with(|x, y| (width - 1 - x) * height + y);
     }
 
     /// Rotates this image in place about its center. There are optimized rotating algorithms for
