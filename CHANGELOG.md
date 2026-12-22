@@ -50,7 +50,21 @@ Versions prior to v0.7 are not tagged/released on GitHub.
 - `FrameIterator::loop_count` now returns the actual loop count for GIFs, rather than always
   `LoopCount::Infinite`. GIFs which do not specify one are only played once.
 
-- `DynamicConvolution::dimensions` now returns `(height, width)`, consistent with the other methods.
+- Images are now passed around as views in most places, see `ImageView` and `ImageViewMut` below. Passing a reference to
+  an image still works wherever a view is accepted.
+  - `Draw::draw` now takes a `&mut ImageViewMut<'_, P>` rather than an `impl DerefMut<Target = Image<P>>`. The trait can
+    now be used as a trait object (`dyn Draw<P>`) as well.
+  - `Fill::plot` and `Fill::plot_with_alpha` now take a `&mut ImageViewMut<'_, P>`.
+  - The images and masks of `Paste` and `ImageFill` are now stored as an `ImageView`.
+  - `Encoder::encode_static` and `ImageFormat::run_encoder` now take an `impl Into<ImageView<P>>`.
+
+- Rework the `Filter` trait
+  - `Filter` is now generic over the pixel type of the input (`Filter<P>`) instead of having an associated `Input` type,
+    so a single filter can support multiple types of pixels.
+  - Both `Filter::apply_pixel` and `Filter::apply_image` now take an `ImageView`, and `Filter::apply_pixel` no longer
+    takes the pixel itself.
+  - `filter::Mask` now takes an `impl Into<ImageView<BitPixel>>` as its mask.
+  - Remove `filter::Brightness`. Use `Image::brighten` and `Image::darken` instead.
 
 - Inverting `Rgba` pixels, and images made up of them, no longer inverts the alpha value. Inverting an
   opaque image used to result in one that is fully transparent.
@@ -115,7 +129,25 @@ Versions prior to v0.7 are not tagged/released on GitHub.
     a global color table across every frame of an animation stores one palette rather than one per
     frame, and `shares_palette_with` is an `O(1)` pointer comparison.
 
-- Add an experimental `ril::filter` module, with `Convolution` and `DynamicConvolution` filters
+- Add `ImageView` and `ImageViewMut`, which are to `Image` what slices are to arrays. They reference a rectangular part of
+  an image without copying any pixels
+  - Create them with `Image::view` and `Image::view_mut`, or `Image::get_view` and `Image::get_view_mut` if the bounding
+    box could be outside of the image
+  - Views can be drawn on, pasted, used as masks and fills, filtered, resized, and encoded, just like images
+  - Use `ImageViewMut::split_at_row` to modify two parts of an image at the same time, for example using multiple threads
+
+- Add common filters and convolutions to `ril::filter`, and `Image::filtered` and `Image::apply_filter` to apply them
+  - Blur images with `GaussianBlur` and `BoxBlur`
+  - Sharpen images with `UnsharpMask` and `Convolution::sharpen`
+  - Find edges with `Sobel` and `Convolution::edges`
+  - Remove noise with `Median`
+  - Emboss images with `Convolution::emboss`
+  - Use `Convolution` with any other kernel:
+    - `StaticKernel` has a size that is known at compile time. All of its methods are `const`, so kernels can be
+      created, combined, and normalized entirely at compile time
+    - `DynamicKernel` has a size that is only known at runtime
+    - Implement the `Kernel` trait for anything else
+
 - Add `Frame::offset`, `Frame::set_offset`, and `Frame::with_offset`, which are the position of a frame on the canvas
   of the animation ([#40](https://github.com/jay3332/ril/issues/40))
   - This is supported by the GIF, PNG, and WebP encoders and decoders
@@ -129,7 +161,7 @@ Versions prior to v0.7 are not tagged/released on GitHub.
 - Add `{Linear, Radial, Conic}Gradient::with_colors` and `{Linear, Radial, Conic}Gradient::with_colors_and_positions`
 - Implement `FromIterator<P>` and `FromIterator<(P, f64)>` for `LinearGradient`, `RadialGradient`, and `ConicGradient`
   - This allows you to create a gradient from an iterator of colors or an iterator of `(color, position)` pairs
-- Add `Filter::apply_image`, which can be implemented by filters that have a faster way to filter an entire image
+- Add `Pixel::slice_as_bytes`, which returns the bytes of multiple pixels without copying them if possible
 - Add `Image::from_fill`
 - Add `LoopCount::count_or`
 - Add `Rgb[a]::from_u32`
@@ -155,6 +187,7 @@ Versions prior to v0.7 are not tagged/released on GitHub.
   `Rgb::new(128, 128, 128)` to itself was drawn as `Rgb::new(55, 55, 55)`
   - Colors between those of a gradient are now blended in linear RGB by default, as documented. If you relied on how
     this used to look, use `BlendMode::Rgb` instead
+- Fix filled circles, thick lines, and gradients on ellipses if they are cut off by the top or left edge of the image
 - Fix panics when inferring the format of short files, and when parsing hex codes with non-ASCII characters
 - The PNG encoder wrote palette entries in the palette color type's own representation, which
   produced a corrupt `PLTE` chunk for any palette whose color was not 3 bytes wide. Entries are now
@@ -165,7 +198,7 @@ Versions prior to v0.7 are not tagged/released on GitHub.
 - Improve performance when reading from and writing to files
 - Decoding PNG, JPEG, GIF, and WebP images is up to 3x faster
 - Quantizing images with few unique colors is up to 50x faster
-- `Convolution` and `DynamicConvolution` filters are 2-4x faster, and filtering no longer copies the image beforehand
+- Encoding and resizing images no longer copies all of their pixels first if they are already stored as bytes
 - Pasting images is up to 5x faster, and blending `Rgba` pixels is up to 2x faster
 - Rotating, flipping, and cropping images is 1.5-5x faster
 

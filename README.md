@@ -38,6 +38,8 @@ performant and usually even faster than leading imaging crates such as `image-rs
 ## Features
 - Support for encoding from/decoding to a wide range of image formats
 - Variety of image processing and manipulation operations, including drawing
+- Common filters such as blurs, sharpening, and edge detection, and support for custom convolutions
+- Views, which allow for using any of these on only a part of an image without copying it
 - Robust support for animated images such as GIFs via FrameIterator and ImageSequence
   - See [Animated Image Support](#animated-image-support) for more information.
 - Robust and performant support for fonts and text rendering
