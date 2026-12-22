@@ -296,12 +296,13 @@ impl<P: Pixel> Image<P> {
     /// # }
     /// ```
     pub fn from_read_inferred(mut bytes: impl Read) -> Result<Self> {
-        let buf = &mut [0; 12];
-        let n = bytes.read(buf)?;
+        // A single `read` may return fewer bytes than requested, so read until the sample is full.
+        let mut sample = Vec::with_capacity(12);
+        bytes.by_ref().take(12).read_to_end(&mut sample)?;
 
-        match ImageFormat::infer_encoding(buf) {
+        match ImageFormat::infer_encoding(&sample) {
             ImageFormat::Unknown => Err(Error::UnknownEncodingFormat),
-            format => format.run_decoder((&buf[..n]).chain(bytes)),
+            format => format.run_decoder(sample.as_slice().chain(bytes)),
         }
     }
 
@@ -384,7 +385,7 @@ impl<P: Pixel> Image<P> {
         file.read_to_end(buffer)?;
 
         let format = match ImageFormat::from_path(path)? {
-            ImageFormat::Unknown => match ImageFormat::infer_encoding(&buffer[0..12]) {
+            ImageFormat::Unknown => match ImageFormat::infer_encoding(buffer) {
                 ImageFormat::Unknown => return Err(Error::UnknownEncodingFormat),
                 format => format,
             },
