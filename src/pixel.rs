@@ -843,6 +843,10 @@ impl Rgb {
 
         // Strip # from the hex code
         let hex = hex.strip_prefix('#').unwrap_or(hex);
+        // The hex code is sliced by byte below, so it cannot contain multi-byte characters.
+        if !hex.is_ascii() {
+            return Err(InvalidHexCode(hex.to_string()));
+        }
 
         // Expand the hex code to 6 characters
         //
@@ -1115,6 +1119,10 @@ impl Rgba {
     /// * [`Rgba::from_u32`] for parsing from an integer (better for known hex values).
     pub fn from_hex(hex: &str) -> Result<Self> {
         let hex = hex.strip_prefix('#').unwrap_or(hex);
+        // The hex code is sliced by byte below, so it cannot contain multi-byte characters.
+        if !hex.is_ascii() {
+            return Err(InvalidHexCode(hex.to_string()));
+        }
 
         match hex.len() {
             3 | 6 => Rgb::from_hex(hex).map(Self::from_rgb),
