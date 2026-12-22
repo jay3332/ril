@@ -355,6 +355,7 @@ where
     }
 
     /// Returns a normalized version of the filter such that the sum of all weights is 1.
+    #[must_use]
     pub fn normalized(mut self) -> Self
     where
         E: ConstZero + SaturatingAdd + PartialOrd + Div<Output = E>,
