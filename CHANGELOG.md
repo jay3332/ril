@@ -52,6 +52,9 @@ Versions prior to v0.7 are not tagged/released on GitHub.
 
 - `DynamicConvolution::dimensions` now returns `(height, width)`, consistent with the other methods.
 
+- Inverting `Rgba` pixels, and images made up of them, no longer inverts the alpha value. Inverting an
+  opaque image used to result in one that is fully transparent.
+
 - The minimum supported Rust version is now v1.75.0.
 
 - Rename the `L` pixel type to `Luma`
