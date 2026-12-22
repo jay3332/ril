@@ -2,13 +2,13 @@
 
 #![allow(clippy::cast_precision_loss, clippy::too_many_arguments)]
 
-use crate::{Draw, Error::FontError, Image, OverlayMode, Pixel};
+use crate::{Draw, Error::FontError, ImageViewMut, OverlayMode, Pixel};
 
 use fontdue::{
     layout::{CoordinateSystem, Layout, LayoutSettings, TextStyle},
     FontSettings,
 };
-use std::{fs::File, io::Read, ops::DerefMut, path::Path};
+use std::{fs::File, io::Read, path::Path};
 
 /// Represents a single font along with its alternatives used to render text.
 /// Currently, this supports TrueType and OpenType fonts.
@@ -270,7 +270,7 @@ impl<'font, 'text, P: Pixel> TextSegment<'font, 'text, P> {
 }
 
 fn render_layout<P: Pixel>(
-    image: &mut Image<P>,
+    image: &mut ImageViewMut<'_, P>,
     fonts: &[&fontdue::Font],
     layout: &Layout<(P, OverlayMode)>,
 ) {
@@ -312,7 +312,7 @@ fn render_layout<P: Pixel>(
 }
 
 fn render_layout_with_alignment<P: Pixel>(
-    image: &mut Image<P>,
+    image: &mut ImageViewMut<'_, P>,
     fonts: &[&fontdue::Font],
     layout: &Layout<(P, OverlayMode)>,
     widths: Vec<u32>,
@@ -364,8 +364,8 @@ fn render_layout_with_alignment<P: Pixel>(
 }
 
 impl<P: Pixel> Draw<P> for TextSegment<'_, '_, P> {
-    fn draw<I: DerefMut<Target = Image<P>>>(&self, mut image: I) {
-        render_layout(&mut *image, &[self.font.inner()], &self.layout());
+    fn draw(&self, image: &mut ImageViewMut<'_, P>) {
+        render_layout(image, &[self.font.inner()], &self.layout());
     }
 }
 
@@ -754,9 +754,7 @@ impl<'a, P: Pixel> TextLayout<'a, P> {
 }
 
 impl<P: Pixel> Draw<P> for TextLayout<'_, P> {
-    fn draw<I: DerefMut<Target = Image<P>>>(&self, mut image: I) {
-        let image = &mut *image;
-
+    fn draw(&self, image: &mut ImageViewMut<'_, P>) {
         // Skips the calculation of offsets
         if self.x_anchor == HorizontalAnchor::Left
             && self.y_anchor == VerticalAnchor::Top

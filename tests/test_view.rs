@@ -119,3 +119,72 @@ fn test_view_of_paletted_image() {
     assert_eq!(view.color_at(0, 1), Rgb::black());
     assert!(view.to_image().shares_palette_with(&image));
 }
+
+/// Draws on a view, and makes sure that the result is the same as drawing on a separate image which
+/// is then pasted.
+fn check_draw(entity: &dyn Draw<Rgb>) {
+    let original = sample();
+
+    let mut expected = original.clone();
+    let mut part = original.view(2, 1, 6, 4).to_image();
+    part.draw(entity);
+    for (x, y) in (0..4).flat_map(|x| (0..3).map(move |y| (x, y))) {
+        expected.set_pixel(x + 2, y + 1, *part.pixel(x, y));
+    }
+
+    let mut image = original.clone();
+    image.view_mut(2, 1, 6, 4).draw(entity);
+    assert_eq!(image.data(), expected.data());
+    assert_ne!(image.data(), original.data());
+}
+
+#[test]
+fn test_drawing_on_views_is_relative_and_cut_off() {
+    let white = Rgb::white();
+    let gradient = LinearGradient::new().with_colors([Rgb::black(), white]);
+
+    // All of these extend outside of the view
+    check_draw(&Rectangle::at(1, 1).with_size(9, 9).with_fill(white));
+    check_draw(&Rectangle::at(1, 0).with_size(9, 9).with_fill(gradient));
+    check_draw(&Ellipse::<Rgb>::circle(2, 2, 2).with_border(Border::new(white, 1)));
+    check_draw(&Line::new((0, 0), (8, 8), white).with_antialiased(true));
+    check_draw(&Paste::new(&sample()).with_position(2, 1));
+}
+
+#[test]
+fn test_views_as_sources() {
+    let source = sample();
+    let view = source.view(1, 1, 4, 4);
+    let copy = view.to_image();
+    let mask = Image::from_fn(9, 9, |x, y| BitPixel::new((x + y) % 2 == 0));
+    let mask_view = mask.view(2, 3, 5, 6);
+    let base = Image::new(6, 6, Rgb::white());
+
+    let mut pasted = base.clone();
+    pasted.paste(2, 2, view);
+    assert_eq!(
+        pasted.data(),
+        base.clone()
+            .with(&Paste::new(&copy).with_position(2, 2))
+            .data()
+    );
+    assert_eq!(pasted.pixel(2, 2), source.pixel(1, 1));
+
+    let mut masked = base.clone();
+    masked.paste_with_mask(2, 2, view, mask_view);
+    let mut expected = base.clone();
+    expected.paste_with_mask(2, 2, &copy, &mask_view.to_image());
+    assert_eq!(masked.data(), expected.data());
+    assert_ne!(masked.data(), pasted.data());
+
+    let rectangle = Rectangle::at(0, 0).with_size(3, 3).with_fill(view);
+    assert_eq!(
+        base.clone().with(&rectangle).view(0, 0, 3, 3).data(),
+        copy.data()
+    );
+
+    // Frames can be used as well
+    let mut image = base;
+    image.paste(0, 0, &Frame::from_image(copy));
+    assert_eq!(image.pixel(0, 0), source.pixel(1, 1));
+}

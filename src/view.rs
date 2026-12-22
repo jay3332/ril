@@ -19,15 +19,20 @@
 //!
 //! // Coordinates are always relative to the view
 //! let mut corner = image.view_mut(4, 4, 8, 8);
-//! corner.fill(Rgb::white());
+//! corner.draw(&Rectangle::at(0, 0).with_size(2, 2).with_fill(Rgb::white()));
 //!
 //! assert_eq!(image.pixel(4, 4), &Rgb::white());
 //! assert_eq!(image.pixel(3, 3), &Rgb::black());
+//!
+//! // Views can be used in place of images, this does not copy the pixels beforehand
+//! let mut other = Image::new(4, 4, Rgb::black());
+//! other.paste(0, 0, image.view(4, 4, 8, 8));
+//! assert_eq!(other.pixel(0, 0), &Rgb::white());
 //! ```
 
 use crate::{
-    pixel::Alpha, Frame, Image, ImageFormat, Luma, OverlayMode, Paletted, Paletted8, Pixel,
-    TrueColor,
+    draw::Draw, pixel::Alpha, BitPixel, Frame, Image, ImageFormat, Luma, OverlayMode, Paletted,
+    Paletted8, Paste, Pixel, TrueColor,
 };
 use std::{borrow::Cow, num::NonZeroU32, sync::Arc};
 
@@ -642,6 +647,40 @@ impl<'img, P: Pixel> ImageViewMut<'img, P> {
                 f(x, y, pixel);
             }
         }
+    }
+
+    /// Draws an object or shape onto this view.
+    pub fn draw(&mut self, entity: &(impl Draw<P> + ?Sized)) {
+        entity.draw(self);
+    }
+
+    /// Pastes the given image onto this view at the given x and y coordinates.
+    /// This is a shorthand for using the [`Self::draw`] method with [`Paste`].
+    pub fn paste<'a>(&mut self, x: u32, y: u32, image: impl Into<ImageView<'a, P>>)
+    where
+        P: 'a,
+    {
+        self.draw(&Paste::new(image).with_position(x, y));
+    }
+
+    /// Pastes the given image onto this view at the given x and y coordinates, masked with the given
+    /// masking image.
+    ///
+    /// # Panics
+    /// * The mask has different dimensions than the image.
+    ///
+    /// # See Also
+    /// * [`Image::paste_with_mask`] for more information
+    pub fn paste_with_mask<'a, 'b>(
+        &mut self,
+        x: u32,
+        y: u32,
+        image: impl Into<ImageView<'a, P>>,
+        mask: impl Into<ImageView<'b, BitPixel>>,
+    ) where
+        P: 'a,
+    {
+        self.draw(&Paste::new(image).with_position(x, y).with_mask(mask));
     }
 
     /// Masks the alpha values of this view with the luminance values of the given single-channel

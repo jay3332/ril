@@ -2,16 +2,20 @@
 
 use crate::{
     fill::{Fill, IntoFill},
-    BitPixel, Image, OverlayMode, Pixel,
+    view::{ImageView, ImageViewMut},
+    BitPixel, OverlayMode, Pixel,
 };
-use std::ops::DerefMut;
 
 /// A common trait for all objects able to be drawn on an image.
 ///
 /// Whether or not to implement this trait is more or less a matter of semantics.
 pub trait Draw<P: Pixel> {
-    /// Draws the object to the given image.
-    fn draw<I: DerefMut<Target = Image<P>>>(&self, image: I);
+    /// Draws the object to the given view of an image. All coordinates are relative to the view, and
+    /// anything outside of it should be cut off.
+    ///
+    /// Use [`Image::draw`][crate::Image::draw] or [`ImageViewMut::draw`] to draw an object, rather
+    /// than calling this directly.
+    fn draw(&self, image: &mut ImageViewMut<'_, P>);
 }
 
 /// Represents whether a border is inset, outset, or if it lays in the center.
@@ -236,7 +240,7 @@ impl<F: IntoFill> Line<F> {
         self
     }
 
-    fn plot_endpoints(&self, image: &mut Image<F::Pixel>) {
+    fn plot_endpoints(&self, image: &mut ImageViewMut<'_, F::Pixel>) {
         if self.rounded && self.thickness > 1 {
             let (x1, y1) = self.start;
             let (x2, y2) = self.end;
@@ -257,7 +261,7 @@ impl<F: IntoFill> Line<F> {
     }
 
     // assumes that `x1 == x2 || y1 == y2`
-    fn plot_perfect_line(&self, image: &mut Image<F::Pixel>) {
+    fn plot_perfect_line(&self, image: &mut ImageViewMut<'_, F::Pixel>) {
         let (mut x1, mut y1) = self.start;
         let (mut x2, mut y2) = self.end;
         let adjustment = self.thickness / 2;
@@ -304,7 +308,7 @@ impl<F: IntoFill> Line<F> {
         (swapped, x1, y1, x2, y2)
     }
 
-    fn draw_thin_line(&self, image: &mut Image<F::Pixel>) {
+    fn draw_thin_line(&self, image: &mut ImageViewMut<'_, F::Pixel>) {
         let (swapped, mut x1, y1, x2, y2) = self.setup_points();
 
         let dx = (x2 - x1) as f32;
@@ -313,7 +317,7 @@ impl<F: IntoFill> Line<F> {
 
         let mut y = y1 as i32;
         let y_step = if y1 < y2 { 1 } else { -1 };
-        let overlay = self.mode.unwrap_or(image.overlay);
+        let overlay = self.mode.unwrap_or_else(|| image.overlay_mode());
 
         while x1 <= x2 {
             x1 += 1;
@@ -332,7 +336,7 @@ impl<F: IntoFill> Line<F> {
         }
     }
 
-    fn draw_antialiased_line(&self, image: &mut Image<F::Pixel>) {
+    fn draw_antialiased_line(&self, image: &mut ImageViewMut<'_, F::Pixel>) {
         let (swapped, x1_u, y1, x2_u, y2) = self.setup_points();
         let (x1, mut y1, x2, y2) = (x1_u as f32, y1 as f32, x2_u as f32, y2 as f32);
 
@@ -346,7 +350,7 @@ impl<F: IntoFill> Line<F> {
 
         let mut x = x1_u;
         let mut lower = false;
-        let overlay = self.mode.unwrap_or(image.overlay);
+        let overlay = self.mode.unwrap_or_else(|| image.overlay_mode());
 
         while x <= x2_u {
             let fract = y1.fract();
@@ -375,7 +379,7 @@ impl<F: IntoFill> Line<F> {
         }
     }
 
-    fn draw_thick_line(&self, image: &mut Image<F::Pixel>) {
+    fn draw_thick_line(&self, image: &mut ImageViewMut<'_, F::Pixel>) {
         let (x1, y1) = self.start;
         let (x2, y2) = self.end;
         let (x1, y1, x2, y2) = (x1 as f32, y1 as f32, x2 as f32, y2 as f32);
@@ -425,10 +429,9 @@ impl<F: IntoFill> Line<F> {
 }
 
 impl<F: IntoFill> Draw<F::Pixel> for Line<F> {
-    fn draw<I: DerefMut<Target = Image<F::Pixel>>>(&self, mut image: I) {
+    fn draw(&self, image: &mut ImageViewMut<'_, F::Pixel>) {
         let (x1, y1) = self.start;
         let (x2, y2) = self.end;
-        let image = &mut *image;
 
         // TODO: still have to adjust endpoints for lines with adjusted positions
         // TODO: make endpoints smoothly adjust to gradient fills
@@ -663,7 +666,7 @@ impl<F: IntoFill> Polygon<F> {
         vertices
     }
 
-    fn rasterize_fill(&self, image: &mut Image<F::Pixel>, vertices: &[(u32, u32)]) {
+    fn rasterize_fill(&self, image: &mut ImageViewMut<'_, F::Pixel>, vertices: &[(u32, u32)]) {
         let vertices = vertices
             .iter()
             .map(|(x, y)| (*x as i32, *y as i32))
@@ -686,7 +689,7 @@ impl<F: IntoFill> Polygon<F> {
         };
         // SAFETY: this method is only called if `self.fill` is `Some`
         let fill = unsafe { self.fill.as_ref().unwrap_unchecked() };
-        let overlay = self.overlay.unwrap_or(image.overlay);
+        let overlay = self.overlay.unwrap_or_else(|| image.overlay_mode());
         let mut intersections = Vec::new();
 
         (y_min..=y_max).for_each(|y| {
@@ -724,13 +727,12 @@ impl<F: IntoFill> Polygon<F> {
 }
 
 impl<F: IntoFill> Draw<F::Pixel> for Polygon<F> {
-    fn draw<I: DerefMut<Target = Image<F::Pixel>>>(&self, mut image: I) {
+    fn draw(&self, image: &mut ImageViewMut<'_, F::Pixel>) {
         debug_assert!(
             self.fill.is_some() || self.border.is_some(),
             "polygon must have a fill or border"
         );
 
-        let image = &mut *image;
         let vertices = self.sanitize_vertices();
 
         if let Some(ref fill) = self.fill {
@@ -918,7 +920,7 @@ impl<F: IntoFill> Rectangle<F> {
 }
 
 impl<F: IntoFill> Draw<F::Pixel> for Rectangle<F> {
-    fn draw<I: DerefMut<Target = Image<F::Pixel>>>(&self, mut image: I) {
+    fn draw(&self, image: &mut ImageViewMut<'_, F::Pixel>) {
         assert!(
             self.fill.is_some() || self.border.is_some(),
             "must provide one of either fill or border, try calling .with_fill()"
@@ -932,13 +934,13 @@ impl<F: IntoFill> Draw<F::Pixel> for Rectangle<F> {
         let (w, h) = self.size;
         // Exclusive bounds
         let (x2, y2) = (x1 + w, y1 + h);
-        let overlay = self.overlay.unwrap_or(image.overlay);
+        let overlay = self.overlay.unwrap_or_else(|| image.overlay_mode());
 
         // Draw the fill first
         if let Some(ref fill) = self.fill {
             for y in y1..y2 {
                 for x in x1..x2 {
-                    fill.plot(&mut image, x, y, overlay);
+                    fill.plot(image, x, y, overlay);
                 }
             }
         }
@@ -1107,7 +1109,7 @@ impl<F: IntoFill> Ellipse<F> {
 
     // Used when there is no border
     #[allow(clippy::cast_possible_wrap)]
-    fn rasterize_filled_circle(&self, image: &mut Image<F::Pixel>) {
+    fn rasterize_filled_circle(&self, image: &mut ImageViewMut<'_, F::Pixel>) {
         let radius = self.radii.0 as i32;
 
         let mut x = 0;
@@ -1120,7 +1122,7 @@ impl<F: IntoFill> Ellipse<F> {
         #[allow(unused_variables)] // rust knows this, but the external linter doesn't
         let fill = self.fill.as_ref().unwrap();
         #[allow(unused_variables)] // rust knows this, but the external linter doesn't
-        let overlay = self.overlay.unwrap_or(image.overlay);
+        let overlay = self.overlay.unwrap_or_else(|| image.overlay_mode());
 
         macro_rules! line {
             ($from:expr, $to:expr, $y:expr) => {{
@@ -1150,7 +1152,7 @@ impl<F: IntoFill> Ellipse<F> {
 
     // Used when there is no border
     #[allow(clippy::cast_possible_wrap, clippy::cast_precision_loss)]
-    fn rasterize_filled_ellipse(&self, image: &mut Image<F::Pixel>) {
+    fn rasterize_filled_ellipse(&self, image: &mut ImageViewMut<'_, F::Pixel>) {
         let (ch, k) = self.position;
         #[allow(unused_variables)] // rust knows this, but the external linter doesn't
         let (ch, k) = (ch as i32, k as i32);
@@ -1167,7 +1169,7 @@ impl<F: IntoFill> Ellipse<F> {
         #[allow(unused_variables)] // rust knows this, but the external linter doesn't
         let fill = self.fill.as_ref().unwrap();
         #[allow(unused_variables)] // rust knows this, but the external linter doesn't
-        let overlay = self.overlay.unwrap_or(image.overlay);
+        let overlay = self.overlay.unwrap_or_else(|| image.overlay_mode());
 
         macro_rules! line {
             ($from:expr, $to:expr, $y:expr) => {{
@@ -1219,7 +1221,7 @@ impl<F: IntoFill> Ellipse<F> {
 
     // Standard, slower brute force algorithm that iterates through all pixels
     #[allow(clippy::cast_possible_wrap)]
-    fn render_circle(&self, image: &mut Image<F::Pixel>) {
+    fn render_circle(&self, image: &mut ImageViewMut<'_, F::Pixel>) {
         let (h, k) = self.position;
         let (h, k) = (h as i32, k as i32);
         let r = self.radii.0 as i32;
@@ -1228,7 +1230,7 @@ impl<F: IntoFill> Ellipse<F> {
         let (mut x1, mut y1) = (h - r, k - r);
         let (mut x2, mut y2) = (h + r, k + r);
 
-        let overlay = self.overlay.unwrap_or(image.overlay);
+        let overlay = self.overlay.unwrap_or_else(|| image.overlay_mode());
         let border = self
             .border
             .as_ref()
@@ -1271,7 +1273,7 @@ impl<F: IntoFill> Ellipse<F> {
 
     // Standard, slower brute force algorithm that iterates through all pixels
     #[allow(clippy::cast_possible_wrap, clippy::cast_precision_loss)]
-    fn render_ellipse(&self, image: &mut Image<F::Pixel>) {
+    fn render_ellipse(&self, image: &mut ImageViewMut<'_, F::Pixel>) {
         let (h, k) = self.position;
         let (h, k) = (h as i32, k as i32);
         let (a, b) = self.radii;
@@ -1281,7 +1283,7 @@ impl<F: IntoFill> Ellipse<F> {
         let (mut x1, mut y1) = (h - a, k - b);
         let (mut x2, mut y2) = (h + a, k + b);
 
-        let overlay = self.overlay.unwrap_or(image.overlay);
+        let overlay = self.overlay.unwrap_or_else(|| image.overlay_mode());
         let border = self
             .border
             .as_ref()
@@ -1331,7 +1333,7 @@ impl<F: IntoFill> Ellipse<F> {
 }
 
 impl<F: IntoFill> Draw<F::Pixel> for Ellipse<F> {
-    fn draw<I: DerefMut<Target = Image<F::Pixel>>>(&self, mut image: I) {
+    fn draw(&self, image: &mut ImageViewMut<'_, F::Pixel>) {
         assert!(
             self.fill.is_some() || self.border.is_some(),
             "must provide one of either fill or border, try calling .with_fill()"
@@ -1340,8 +1342,6 @@ impl<F: IntoFill> Draw<F::Pixel> for Ellipse<F> {
             self.radii.0 > 0 || self.radii.1 > 0,
             "ellipse must have non-zero radii, have you called .with_size() yet?"
         );
-
-        let image = &mut *image;
 
         if self.border.is_none() {
             if self.radii.0 == self.radii.1 {
@@ -1366,27 +1366,28 @@ impl<F: IntoFill> Draw<F::Pixel> for Ellipse<F> {
 pub struct Paste<'img, 'mask, P: Pixel> {
     /// The position of the image to paste.
     pub position: (u32, u32),
-    /// A reference to the image to paste, or the foreground image.
-    pub image: &'img Image<P>,
-    /// A refrence to an image that masks or filters out pixels based on the values of its own
+    /// A view of the image to paste, or the foreground image.
+    pub image: ImageView<'img, P>,
+    /// A view of an image that masks or filters out pixels based on the values of its own
     /// corresponding pixels.
     ///
     /// Currently this ony supports images with the [`BitPixel`] type. If you want to mask alpha
-    /// values, see [`Image::mask_alpha`].
+    /// values, see [`Image::mask_alpha`][crate::Image::mask_alpha].
     ///
     /// If this is None, all pixels will be overlaid on top of the image.
-    pub mask: Option<&'mask Image<BitPixel>>,
+    pub mask: Option<ImageView<'mask, BitPixel>>,
     /// The overlay mode of the image, or None to inherit from the background image.
     pub overlay: Option<OverlayMode>,
 }
 
 impl<'img, 'mask, P: Pixel> Paste<'img, 'mask, P> {
-    /// Creates a new image paste with from the given image with the position default to `(0, 0)`.
+    /// Creates a new image paste with from the given image, or a view of one, with the position
+    /// default to `(0, 0)`.
     #[must_use]
-    pub const fn new(image: &'img Image<P>) -> Self {
+    pub fn new(image: impl Into<ImageView<'img, P>>) -> Self {
         Self {
             position: (0, 0),
-            image,
+            image: image.into(),
             mask: None,
             overlay: None,
         }
@@ -1408,7 +1409,8 @@ impl<'img, 'mask, P: Pixel> Paste<'img, 'mask, P> {
     /// # Panics
     /// * The mask image has different dimensions than the foreground image.
     #[must_use]
-    pub fn with_mask(self, mask: &'mask Image<BitPixel>) -> Self {
+    pub fn with_mask(self, mask: impl Into<ImageView<'mask, BitPixel>>) -> Self {
+        let mask = mask.into();
         assert_eq!(
             self.image.dimensions(),
             mask.dimensions(),
@@ -1430,9 +1432,11 @@ impl<'img, 'mask, P: Pixel> Paste<'img, 'mask, P> {
     /// later. Use [`Paste::with_mask`] instead if you are not 100% sure that the mask dimensions
     /// are valid.
     #[must_use]
-    #[allow(clippy::missing_const_for_fn)]
-    pub unsafe fn with_mask_unchecked(mut self, mask: &'mask Image<BitPixel>) -> Self {
-        self.mask = Some(mask);
+    pub unsafe fn with_mask_unchecked(
+        mut self,
+        mask: impl Into<ImageView<'mask, BitPixel>>,
+    ) -> Self {
+        self.mask = Some(mask.into());
         self
     }
 
@@ -1445,13 +1449,11 @@ impl<'img, 'mask, P: Pixel> Paste<'img, 'mask, P> {
 }
 
 impl<P: Pixel> Draw<P> for Paste<'_, '_, P> {
-    fn draw<I: DerefMut<Target = Image<P>>>(&self, mut image: I) {
+    fn draw(&self, image: &mut ImageViewMut<'_, P>) {
         let (x1, y1) = self.position;
         let (w, h) = self.image.dimensions();
-        let overlay = self.overlay.unwrap_or(image.overlay);
-        let mask = self.mask.as_ref();
+        let overlay = self.overlay.unwrap_or_else(|| image.overlay_mode());
 
-        let image = &mut *image;
         let (width, height) = image.dimensions();
         if x1 >= width || y1 >= height {
             return;
@@ -1460,14 +1462,14 @@ impl<P: Pixel> Draw<P> for Paste<'_, '_, P> {
         let (w, h) = (w.min(width - x1) as usize, h.min(height - y1) as usize);
 
         let targets = image
-            .data
-            .chunks_exact_mut(width as usize)
+            .rows_mut()
             .skip(y1 as usize)
             .map(|row| &mut row[x1 as usize..][..w]);
+        let mut masks = self.mask.iter().flat_map(ImageView::rows);
 
-        for (i, (target, source)) in targets.zip(self.image.rows()).take(h).enumerate() {
+        for (target, source) in targets.zip(self.image.rows()).take(h) {
             // Pixels that the mask does not cover are not masked
-            let mask = mask.and_then(|mask| mask.rows().nth(i)).unwrap_or(&[]);
+            let mask = masks.next().unwrap_or(&[]);
             let (masked, unmasked) = target.split_at_mut(mask.len().min(w));
 
             for ((target, pixel), mask) in masked.iter_mut().zip(source).zip(mask) {
