@@ -215,9 +215,76 @@ pub(super) fn convolve_rows<P: Channels, K: Kernel, const N: usize>(
     }
 }
 
+/// Weights which are the same in both directions, along with the values that each one applies to.
+///
+/// Values with the same weight are added together first, which takes half as many multiplications.
+struct SymmetricTaps<'a> {
+    center: (f32, &'a [f32]),
+    pairs: Vec<(f32, &'a [f32], &'a [f32])>,
+}
+
+impl<'a> SymmetricTaps<'a> {
+    /// There must be an odd amount of weights. `source` returns the `len` values to multiply with the
+    /// weight at the given index.
+    fn new(weights: &[f32], len: usize, source: impl Fn(usize) -> &'a [f32]) -> Self {
+        let radius = weights.len() / 2;
+        let source = |i: usize| &source(i)[..len];
+        Self {
+            center: (weights[radius], source(radius)),
+            pairs: weights[..radius]
+                .iter()
+                .enumerate()
+                .map(|(i, &weight)| (weight, source(i), source(weights.len() - 1 - i)))
+                .collect(),
+        }
+    }
+
+    /// Calculates the weighted sums of the values that start at `x`.
+    fn apply(&self, mut x: usize, sums: &mut [f32]) {
+        /// Small enough to keep all sums of a block in registers.
+        const BLOCK: usize = 32;
+
+        let (center_weight, center) = self.center;
+        let mut blocks = sums.chunks_exact_mut(BLOCK);
+        for block in &mut blocks {
+            let mut totals = [0.0; BLOCK];
+            for (total, value) in totals.iter_mut().zip(&center[x..x + BLOCK]) {
+                *total = value * center_weight;
+            }
+            for (weight, left, right) in &self.pairs {
+                let (left, right) = (&left[x..x + BLOCK], &right[x..x + BLOCK]);
+                for i in 0..BLOCK {
+                    totals[i] = multiply_add(left[i] + right[i], *weight, totals[i]);
+                }
+            }
+            block.copy_from_slice(&totals);
+            x += BLOCK;
+        }
+        for (sum, x) in blocks.into_remainder().iter_mut().zip(x..) {
+            *sum = center[x] * center_weight;
+            for (weight, left, right) in &self.pairs {
+                *sum = multiply_add(left[x] + right[x], *weight, *sum);
+            }
+        }
+    }
+}
+
+/// Calculates `a * b + c`, using a single instruction if there is one. [`f32::mul_add`] is a slow
+/// function call otherwise.
+#[allow(clippy::suboptimal_flops)]
+#[inline]
+fn multiply_add(a: f32, b: f32, c: f32) -> f32 {
+    if cfg!(any(target_arch = "aarch64", target_feature = "fma")) {
+        a.mul_add(b, c)
+    } else {
+        a * b + c
+    }
+}
+
 /// Convolves each axis of an image with the same weights, one after the other. This is the same as
 /// convolving it with a kernel of `weights.len()` rows and columns, but a lot less work.
 ///
+/// There must be an odd amount of weights, which have to be the same in both directions.
 /// Colors are weighted by their alpha.
 pub(super) fn convolve_axes<P: Channels>(
     image: ImageView<'_, P>,
@@ -226,38 +293,43 @@ pub(super) fn convolve_axes<P: Channels>(
 ) {
     let radius = weights.len() / 2;
     let (width, height) = (image.width() as usize, image.height() as usize);
-    let to_taps = |f: fn(usize, usize) -> (usize, usize)| {
-        let taps = weights.iter().enumerate().map(|(i, &weight)| {
-            let (row, offset) = f(i, P::CHANNELS);
-            Tap {
-                weight,
-                row,
-                offset,
-            }
-        });
-        taps.collect::<Vec<_>>()
-    };
-    let horizontal = to_taps(|i, channels| (0, i * channels));
-    let vertical = to_taps(|i, _| (i, 0));
 
+    // Many rows are needed for each one, which would be loaded from slower caches every time. Instead, this
+    // finishes narrow strips of a few rows at a time so that everything stays in the fastest one.
+    const ROWS: usize = 32;
+    const STRIP: usize = 256;
+
+    let len = width * P::CHANNELS;
     let mut source = vec![0.0; (width + weights.len() - 1) * P::CHANNELS];
-    let mut sums = vec![0.0; width * P::CHANNELS];
+    let mut sums = vec![0.0; len * ROWS.min(height)];
     // Rows that were already convolved horizontally
-    let mut rows = RowCache::new(sums.len(), weights.len().min(height));
+    let mut rows = RowCache::new(len, (weights.len() + ROWS - 1).min(height));
 
-    for y in 0..height {
+    for start in (0..height).step_by(ROWS) {
+        let batch = start..(start + ROWS).min(height);
         // The first and last rows are repeated for everything outside of the image
-        let resolve = |row: usize| (y + row).saturating_sub(radius).min(height - 1);
+        let resolve = |row: usize| row.saturating_sub(radius).min(height - 1);
 
-        for row in resolve(0)..=resolve(weights.len() - 1) {
+        for row in resolve(batch.start)..=resolve(batch.end - 1 + weights.len() - 1) {
             rows.load(row, |dest| {
                 let pixels = image.row(row as u32);
                 load_row(pixels, radius, AlphaMode::Weighted, &mut source);
-                apply_taps(&horizontal, |_| &source, dest);
+                SymmetricTaps::new(weights, len, |i| &source[i * P::CHANNELS..]).apply(0, dest);
             });
         }
-        apply_taps(&vertical, |row| rows.get(resolve(row)), &mut sums);
-        f(y as u32, &mut sums);
+
+        let taps = batch
+            .clone()
+            .map(|y| SymmetricTaps::new(weights, len, |i| rows.get(resolve(y + i))))
+            .collect::<Vec<_>>();
+        for x in (0..len).step_by(STRIP) {
+            for (taps, sums) in taps.iter().zip(sums.chunks_exact_mut(len)) {
+                taps.apply(x, &mut sums[x..(x + STRIP).min(len)]);
+            }
+        }
+        for (y, sums) in batch.zip(sums.chunks_exact_mut(len)) {
+            f(y as u32, sums);
+        }
     }
 }
 
