@@ -1,6 +1,9 @@
 use crate::{
-    encode, encodings::ColorType, pixel::assume_pixel_from_palette, Decoder, DisposalMethod,
-    Dynamic, Encoder, Error, Frame, FrameIterator, Image, ImageFormat, LoopCount, Pixel, Rgba,
+    encode,
+    encodings::{dimension_to_u16, ColorType},
+    pixel::assume_pixel_from_palette,
+    Decoder, DisposalMethod, Dynamic, Encoder, Error, Frame, FrameIterator, Image, ImageFormat,
+    LoopCount, Pixel, Rgba,
 };
 use std::{
     io::{Read, Write},
@@ -69,6 +72,9 @@ impl<P: Pixel, W: Write> GifEncoder<P, W> {
 
     #[allow(clippy::cast_lossless)]
     fn build_frame<'a>(&self, image: &Image<P>) -> crate::Result<gif::Frame<'a>> {
+        let width = dimension_to_u16(image.width(), "GIF")?;
+        let height = dimension_to_u16(image.height(), "GIF")?;
+
         macro_rules! data {
             ($t:ty) => {{
                 image
@@ -90,12 +96,7 @@ impl<P: Pixel, W: Write> GifEncoder<P, W> {
             ($data:expr) => {{
                 let pixels = $data;
 
-                gif::Frame::from_rgb_speed(
-                    image.width() as u16,
-                    image.height() as u16,
-                    &pixels,
-                    self.options.speed as i32,
-                )
+                gif::Frame::from_rgb_speed(width, height, &pixels, self.options.speed as i32)
             }};
         }
 
@@ -103,12 +104,7 @@ impl<P: Pixel, W: Write> GifEncoder<P, W> {
             ($data:expr) => {{
                 let mut pixels = $data;
 
-                gif::Frame::from_rgba_speed(
-                    image.width() as u16,
-                    image.height() as u16,
-                    &mut pixels,
-                    self.options.speed as i32,
-                )
+                gif::Frame::from_rgba_speed(width, height, &mut pixels, self.options.speed as i32)
             }};
         }
 
@@ -119,13 +115,7 @@ impl<P: Pixel, W: Write> GifEncoder<P, W> {
             (ColorType::LumaA, 1 | 8) => rgba!(data!(Rgba)),
             (ColorType::PaletteRgb, 8) => {
                 let (indices, palette) = Self::palette_frame_parts(image);
-                gif::Frame::from_palette_pixels(
-                    image.width() as u16,
-                    image.height() as u16,
-                    indices,
-                    palette,
-                    None,
-                )
+                gif::Frame::from_palette_pixels(width, height, indices, palette, None)
             }
             (ColorType::PaletteRgba, 8) => {
                 // TODO: flatten all transparent pixels to the same color
@@ -137,13 +127,7 @@ impl<P: Pixel, W: Write> GifEncoder<P, W> {
                     .map(|i| i as u8);
 
                 let (indices, palette) = Self::palette_frame_parts(image);
-                gif::Frame::from_palette_pixels(
-                    image.width() as u16,
-                    image.height() as u16,
-                    indices,
-                    palette,
-                    transparent_index,
-                )
+                gif::Frame::from_palette_pixels(width, height, indices, palette, transparent_index)
             }
             _ => return Err(Error::UnsupportedColorType),
         })
@@ -157,12 +141,16 @@ impl<P: Pixel, W: Write> Encoder<P, W> for GifEncoder<P, W> {
         dest: W,
         metadata: impl encode::HasEncoderMetadata<Self::Config, P>,
     ) -> crate::Result<Self> {
-        let mut encoder =
-            gif::Encoder::new(dest, metadata.width() as u16, metadata.height() as u16, &[])?;
+        let mut encoder = gif::Encoder::new(
+            dest,
+            dimension_to_u16(metadata.width(), "GIF")?,
+            dimension_to_u16(metadata.height(), "GIF")?,
+            &[],
+        )?;
 
         if let Some((_, loop_count)) = metadata.sequence() {
             encoder.set_repeat(match loop_count {
-                LoopCount::Exactly(n) => gif::Repeat::Finite(n as u16),
+                LoopCount::Exactly(n) => gif::Repeat::Finite(n.try_into().unwrap_or(u16::MAX)),
                 LoopCount::Infinite => gif::Repeat::Infinite,
             })?;
         }
