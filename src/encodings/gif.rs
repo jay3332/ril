@@ -1,7 +1,9 @@
 use crate::{
     encode,
     encodings::{dimension_to_u16, ColorType},
+    palette::MAX_PALETTE_LEN,
     pixel::pixels_from_indices,
+    quantize::index_colors,
     Decoder, DisposalMethod, Dynamic, Encoder, Error, Frame, FrameIterator, Image, ImageFormat,
     ImageView, LoopCount, Pixel, Rgba,
 };
@@ -42,6 +44,63 @@ impl GifEncoderOptions {
         self.speed = speed;
         self
     }
+}
+
+/// Creates a frame from packed RGBA colors, or `None` if they do not fit in a palette.
+///
+/// This has the same result as [`gif::Frame::from_rgba_speed`], which is a lot slower at this.
+fn exact_frame(
+    width: u16,
+    height: u16,
+    colors: impl DoubleEndedIterator<Item = u32> + ExactSizeIterator + Clone,
+) -> Option<gif::Frame<'static>> {
+    let is_transparent = |color: u32| color.to_be_bytes()[3] == 0;
+    // Colors of a GIF are either fully transparent or fully opaque
+    let normalize = |color: u32| {
+        if is_transparent(color) {
+            color
+        } else {
+            color | 0xFF
+        }
+    };
+    let (unsorted, mut indices) = index_colors(colors.clone().map(normalize), MAX_PALETTE_LEN)?;
+
+    let mut palette = unsorted.clone();
+    palette.sort_unstable();
+    let mut sorted_indices = [0; MAX_PALETTE_LEN];
+    for (sorted, color) in sorted_indices.iter_mut().zip(&unsorted) {
+        *sorted = palette.partition_point(|other| other < color) as u8;
+    }
+    for index in &mut indices {
+        *index = sorted_indices[*index as usize];
+    }
+
+    // There can only be a single transparent color
+    let transparent = if palette.iter().copied().any(is_transparent) {
+        colors
+            .rev()
+            .position(is_transparent)
+            .map(|i| indices[indices.len() - 1 - i])
+    } else {
+        None
+    };
+
+    Some(gif::Frame {
+        width,
+        height,
+        buffer: indices.into(),
+        palette: Some(
+            palette
+                .iter()
+                .flat_map(|color| {
+                    let [r, g, b, _] = color.to_be_bytes();
+                    [r, g, b]
+                })
+                .collect(),
+        ),
+        transparent,
+        ..gif::Frame::default()
+    })
 }
 
 /// A GIF encoder interface over [`gif::Encoder`].
@@ -91,22 +150,38 @@ impl<P: Pixel, W: Write> GifEncoder<P, W> {
         macro_rules! rgb {
             ($data:expr) => {{
                 let pixels = $data;
+                let colors = pixels
+                    .chunks_exact(3)
+                    .map(|p| u32::from_be_bytes([p[0], p[1], p[2], 255]));
 
-                gif::Frame::from_rgb_speed(width, height, &pixels, self.options.speed as i32)
+                exact_frame(width, height, colors).unwrap_or_else(|| {
+                    gif::Frame::from_rgb_speed(width, height, &pixels, self.options.speed as i32)
+                })
             }};
         }
 
         macro_rules! rgba {
             ($data:expr) => {{
-                let mut pixels = $data;
+                let pixels = $data;
+                let colors = pixels
+                    .chunks_exact(4)
+                    .map(|p| u32::from_be_bytes([p[0], p[1], p[2], p[3]]));
 
-                gif::Frame::from_rgba_speed(width, height, &mut pixels, self.options.speed as i32)
+                exact_frame(width, height, colors).unwrap_or_else(|| {
+                    let mut pixels = Vec::from(pixels);
+                    gif::Frame::from_rgba_speed(
+                        width,
+                        height,
+                        &mut pixels,
+                        self.options.speed as i32,
+                    )
+                })
             }};
         }
 
         Ok(match (image.pixel(0, 0).color_type(), P::BIT_DEPTH) {
             (ColorType::Rgb, 8) => rgb!(data!()),
-            (ColorType::Rgba, 8) => rgba!(data!().into_owned()),
+            (ColorType::Rgba, 8) => rgba!(data!()),
             (ColorType::Luma, 1 | 8) => rgb!(data!(crate::Rgb)),
             (ColorType::LumaA, 1 | 8) => rgba!(data!(Rgba)),
             (ColorType::PaletteRgb, 8) => {
