@@ -1,7 +1,7 @@
 use crate::{
     encode,
     encodings::{dimension_to_u16, ColorType},
-    pixel::assume_pixel_from_palette,
+    pixel::pixels_from_indices,
     Decoder, DisposalMethod, Dynamic, Encoder, Error, Frame, FrameIterator, Image, ImageFormat,
     LoopCount, Pixel, Rgba,
 };
@@ -242,12 +242,7 @@ fn read_frame<P: Pixel, R: Read>(
         })
         .collect::<Vec<_>>();
 
-    let data = match frame
-        .buffer
-        .iter()
-        .map(|&i| assume_pixel_from_palette(&palette, i))
-        .collect::<crate::Result<Vec<_>>>()
-    {
+    let data = match pixels_from_indices(&palette, &frame.buffer) {
         Ok(data) => data,
         Err(e) => return Some(Err(e)),
     };

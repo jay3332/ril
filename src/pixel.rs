@@ -503,10 +503,15 @@ impl FromVector<1> for BitPixel {
 /// depth to the full range of the target depth.
 ///
 /// Samples of 8 bits or less take up one byte each, and 16-bit samples take up two.
+#[inline]
 fn scale_subpixels(source_depth: u8, target_depth: u8, data: &[u8]) -> Result<Cow<'_, [u8]>> {
     if source_depth == target_depth {
         return Ok(Cow::Borrowed(data));
     }
+    rescale_subpixels(source_depth, target_depth, data)
+}
+
+fn rescale_subpixels(source_depth: u8, target_depth: u8, data: &[u8]) -> Result<Cow<'_, [u8]>> {
     if !matches!(source_depth, 1 | 2 | 4 | 8 | 16) || !matches!(target_depth, 1 | 2 | 4 | 8 | 16) {
         return Err(DecodingError(format!(
             "cannot convert from a bit depth of {source_depth} to {target_depth}"
@@ -536,6 +541,67 @@ fn scale_subpixels(source_depth: u8, target_depth: u8, data: &[u8]) -> Result<Co
         }
     }
     Ok(Cow::Owned(out))
+}
+
+/// Creates pixels from a contiguous buffer of components, each pixel being `pixel_size` bytes.
+#[allow(dead_code)] // only used by decoders
+pub(crate) fn pixels_from_bytes<P: Pixel>(
+    color_type: ColorType,
+    bit_depth: u8,
+    pixel_size: usize,
+    data: &[u8],
+) -> Result<Vec<P>> {
+    fn collect<P: Pixel, const N: usize>(
+        color_type: ColorType,
+        bit_depth: u8,
+        data: &[u8],
+    ) -> Result<Vec<P>> {
+        let chunks = data.chunks_exact(N);
+        if color_type == P::COLOR_TYPE && bit_depth == 8 && P::BIT_DEPTH == 8 {
+            return Ok(chunks.map(P::from_bytes).collect());
+        }
+
+        // Collecting into a `Result` directly loses the size of the iterator, which is needed to
+        // allocate the whole buffer up front
+        let mut error = None;
+        let pixels = chunks
+            .map(|chunk| {
+                P::from_raw_parts(color_type, bit_depth, chunk).unwrap_or_else(|e| {
+                    error.get_or_insert(e);
+                    P::default()
+                })
+            })
+            .collect();
+        error.map_or(Ok(pixels), Err)
+    }
+
+    match pixel_size {
+        1 => collect::<P, 1>(color_type, bit_depth, data),
+        2 => collect::<P, 2>(color_type, bit_depth, data),
+        3 => collect::<P, 3>(color_type, bit_depth, data),
+        4 => collect::<P, 4>(color_type, bit_depth, data),
+        _ => data
+            .chunks_exact(pixel_size)
+            .map(|chunk| P::from_raw_parts(color_type, bit_depth, chunk))
+            .collect(),
+    }
+}
+
+/// Resolves palette indices into pixels.
+#[allow(dead_code)] // only used by decoders
+pub(crate) fn pixels_from_indices<P: Pixel>(
+    palette: &[P::Color],
+    indices: &[u8],
+) -> Result<Vec<P>> {
+    let lookup = (0..palette.len().min(256))
+        .map(|index| assume_pixel_from_palette(palette, index))
+        .collect::<Result<Vec<P>>>()?;
+
+    let mut out = Vec::with_capacity(indices.len());
+    for &index in indices {
+        out.push(*lookup.get(index as usize).ok_or(InvalidPaletteIndex)?);
+    }
+    Ok(out)
 }
 
 macro_rules! propagate_data {

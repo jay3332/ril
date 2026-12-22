@@ -1,6 +1,6 @@
 use crate::{
-    encode, encodings::color_bytes, ColorType, Decoder, DisposalMethod, Encoder, Error, Frame,
-    FrameIterator, Image, ImageFormat, LoopCount, Pixel,
+    encode, encodings::color_bytes, pixel::pixels_from_bytes, ColorType, Decoder, DisposalMethod,
+    Encoder, Error, Frame, FrameIterator, Image, ImageFormat, LoopCount, Pixel,
 };
 use libwebp_sys as libwebp;
 use std::{
@@ -310,10 +310,8 @@ fn decode_image<P: Pixel>(data: &[u8]) -> crate::Result<Image<P>> {
             return Err(Error::DecodingError("WebP decoding failed".to_string()));
         }
 
-        let pixels = std::slice::from_raw_parts(out_ptr, width as usize * height as usize * 4)
-            .chunks_exact(4)
-            .map(|p| P::from_raw_parts(ColorType::Rgba, 8, p))
-            .collect::<crate::Result<Vec<_>>>();
+        let bytes = std::slice::from_raw_parts(out_ptr, width as usize * height as usize * 4);
+        let pixels = pixels_from_bytes(ColorType::Rgba, 8, 4, bytes);
 
         libwebp::WebPFree(out_ptr.cast());
         pixels?
