@@ -177,6 +177,11 @@ impl<P: Pixel, R: Read> Decoder<P, R> for JpegDecoder<P, R> {
             .as_slice()
             .chunks_exact(info.pixel_format.pixel_bytes())
             .map(|chunk| {
+                if bit_depth == 16 {
+                    // The decoder yields native-endian samples, but raw parts are big-endian
+                    let sample = u16::from_ne_bytes([chunk[0], chunk[1]]).to_be_bytes();
+                    return P::from_raw_parts(ColorType::Luma, bit_depth, &sample);
+                }
                 if color_type == ColorType::Luma {
                     return P::from_raw_parts(ColorType::Luma, bit_depth, chunk);
                 }
