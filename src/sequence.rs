@@ -3,7 +3,7 @@
 use crate::{Error, FrameIterator, Image, ImageFormat, Pixel, Result};
 use std::{
     fs::File,
-    io::{Read, Write},
+    io::{Cursor, Read, Write},
     path::Path,
     time::Duration,
 };
@@ -270,24 +270,20 @@ impl<P: Pixel> ImageSequence<P> {
     ///   is corrupt.
     /// * [`UnknownEncodingFormat`][crate::Error::UnknownEncodingFormat]: Could not infer the
     ///   encoding from the image. Try explicitly specifying it.
-    ///
-    /// # Panics
-    /// * No decoder implementation for the given encoding format.
-    pub fn from_read_inferred<'a, R: Read + Write + 'a>(
+    /// * `UnsupportedFormat`: No decoder is available for the format. Is its cargo feature
+    ///   enabled?
+    pub fn from_read_inferred<'a, R: Read + 'a>(
         mut bytes: R,
     ) -> Result<Box<dyn FrameIterator<P> + 'a>>
     where
         P: 'a,
     {
-        let mut buffer = Vec::new();
-        bytes.read_to_end(&mut buffer)?;
+        let mut sample = Vec::with_capacity(12);
+        bytes.by_ref().take(12).read_to_end(&mut sample)?;
 
-        match ImageFormat::infer_encoding(&buffer) {
+        match ImageFormat::infer_encoding(&sample) {
             ImageFormat::Unknown => Err(Error::UnknownEncodingFormat),
-            format => {
-                bytes.write_all(&buffer)?;
-                format.run_sequence_decoder(bytes)
-            }
+            format => format.run_sequence_decoder(Cursor::new(sample).chain(bytes)),
         }
     }
 

@@ -44,6 +44,28 @@ fn test_data_accessors() {
 }
 
 #[test]
+fn test_from_read_inferred_handles_short_reads() -> ril::Result<()> {
+    /// Yields a single byte per read, like a slow socket could.
+    struct Trickle<'a>(&'a [u8]);
+
+    impl std::io::Read for Trickle<'_> {
+        fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+            let len = buf.len().min(1);
+            self.0.read(&mut buf[..len])
+        }
+    }
+
+    let mut bytes = Vec::new();
+    Image::new(4, 4, Rgb::white()).encode(ImageFormat::Png, &mut bytes)?;
+
+    let image = Image::<Rgb>::from_read_inferred(Trickle(&bytes))?;
+    assert_eq!(image.dimensions(), (4, 4));
+    let sequence = ImageSequence::<Rgb>::from_read_inferred(Trickle(&bytes))?;
+    assert_eq!(sequence.count(), 1);
+    Ok(())
+}
+
+#[test]
 fn test_hex_codes_reject_multi_byte_characters() {
     for hex in ["€", "€€", "#€€", "é00", "é0", "€€ab"] {
         assert!(matches!(Rgb::from_hex(hex), Err(Error::InvalidHexCode(_))));
