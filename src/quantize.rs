@@ -1,7 +1,7 @@
 //! Quantizes unpaletted pixel data to paletted data by quantizing the colors into a palette.
 
 #[cfg_attr(not(feature = "quantize"), allow(unused_imports))]
-use crate::{Pixel, TrueColor};
+use crate::{palette::MAX_PALETTE_LEN, Pixel, TrueColor};
 use std::collections::HashMap;
 
 #[cfg(feature = "quantize")]
@@ -124,8 +124,10 @@ pub fn quantize_simple<P: TrueColor>(
     config: &Quantizer,
 ) -> crate::Result<(Vec<P>, Vec<u8>)> {
     let pixels = pixels.as_ref();
-    let mut palette = Vec::with_capacity(config.palette_size);
-    let mut lookup = HashMap::with_capacity(config.palette_size);
+    // Indices are 8 bits wide, so a larger palette could not be addressed
+    let palette_size = config.palette_size.min(MAX_PALETTE_LEN);
+    let mut palette = Vec::with_capacity(palette_size);
+    let mut lookup = HashMap::with_capacity(palette_size);
 
     let quantized = pixels
         .iter()
@@ -134,10 +136,10 @@ pub fn quantize_simple<P: TrueColor>(
             let mut maybe_err = None;
 
             let result = *lookup.entry(key).or_insert_with(|| {
-                if palette.len() >= config.palette_size {
+                if palette.len() >= palette_size {
                     maybe_err = Some(crate::Error::QuantizationOverflow {
                         unique_colors: palette.len(),
-                        palette_size: config.palette_size,
+                        palette_size,
                     });
                     return 0;
                 }
@@ -171,9 +173,10 @@ pub fn quantize_lossy<P: TrueColor>(
     config: &Quantizer,
 ) -> crate::Result<(Vec<P>, Vec<u8>)> {
     let pixels = pixels.as_ref();
+    let palette_size = config.palette_size.min(MAX_PALETTE_LEN);
     if config.fallback_to_lossless {
         let count = pixels.windows(2).filter(|win| win[0] != win[1]).count() + 1;
-        if count <= config.palette_size {
+        if count <= palette_size {
             return quantize_simple::<P>(pixels, config);
         }
     }
@@ -184,7 +187,7 @@ pub fn quantize_lossy<P: TrueColor>(
         .collect::<Vec<_>>();
 
     #[allow(clippy::cast_lossless)]
-    let quantizer = NeuQuant::new(31 - config.quality as i32, config.palette_size, &pixels);
+    let quantizer = NeuQuant::new(31 - config.quality as i32, palette_size, &pixels);
     let palette = quantizer
         .color_map_rgba()
         .chunks_exact(4)
