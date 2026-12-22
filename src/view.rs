@@ -30,6 +30,7 @@
 //! assert_eq!(other.pixel(0, 0), &Rgb::white());
 //! ```
 
+use crate::pixel::convert_pixels;
 use crate::{
     draw::Draw, filter::Filter, pixel::Alpha, BitPixel, Frame, Image, ImageFormat, Luma,
     OverlayMode, Paletted, Paletted8, Paste, Pixel, Result, TrueColor,
@@ -281,6 +282,25 @@ impl<'img, P: Pixel> ImageView<'img, P> {
         let mut image = self.with_data(self.data().into_owned());
         image.palette = self.palette.cloned();
         image
+    }
+
+    /// Converts the pixels in this view into another pixel type, and copies them into a new image.
+    ///
+    /// # See Also
+    /// * [`Image::convert`], which this is the same as except for not consuming the image
+    ///
+    /// # Example
+    /// ```
+    /// # use ril::prelude::*;
+    /// let image = Image::new(256, 256, Rgb::white());
+    /// let converted: Image<Rgba> = image.view(0, 0, 32, 32).convert();
+    ///
+    /// assert_eq!(converted.pixel(0, 0), &Rgba::white());
+    /// assert_eq!(converted.dimensions(), (32, 32));
+    /// ```
+    #[must_use]
+    pub fn convert<T: Pixel + From<P>>(&self) -> Image<T> {
+        self.with_data(convert_pixels(&self.data()))
     }
 
     /// Creates an image with the same dimensions and metadata as this view, except for the palette.

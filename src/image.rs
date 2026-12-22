@@ -997,7 +997,7 @@ impl<P: Pixel> Image<P> {
     ///
     /// The function should take the pixel and return another pixel.
     pub fn map_pixels<T: Pixel>(self, mut f: impl FnMut(P) -> T) -> Image<T> {
-        self.map_data(|data| collect_mapped(data.iter(), |pixel| f(*pixel)))
+        self.map_data(|data| collect_mapped(data.iter(), |pixel| f(pixel.load())))
     }
 
     /// Returns the image with the each pixel in the image mapped to the given function, with
@@ -1012,7 +1012,7 @@ impl<P: Pixel> Image<P> {
             let mut pixels = Vec::with_capacity(data.len());
             for (row, y) in data.chunks_exact(width as usize).zip(0..) {
                 extend_mapped(&mut pixels, row.iter().enumerate(), |(x, pixel)| {
-                    f(x as u32, y, *pixel)
+                    f(x as u32, y, pixel.load())
                 });
             }
             pixels
@@ -1060,7 +1060,7 @@ impl<P: Pixel> Image<P> {
     /// The `From`/`Into` impls work regardless of the pixel type.
     #[must_use]
     pub fn convert<T: Pixel + From<P>>(self) -> Image<T> {
-        self.map_pixels(T::from)
+        self.map_data(|data| convert_pixels(&data))
     }
 
     /// Sets the encoding format of this image. Note that when saving the file,
