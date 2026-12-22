@@ -129,6 +129,7 @@ Versions prior to v0.7 are not tagged/released on GitHub.
 - Add `{Linear, Radial, Conic}Gradient::with_colors` and `{Linear, Radial, Conic}Gradient::with_colors_and_positions`
 - Implement `FromIterator<P>` and `FromIterator<(P, f64)>` for `LinearGradient`, `RadialGradient`, and `ConicGradient`
   - This allows you to create a gradient from an iterator of colors or an iterator of `(color, position)` pairs
+- Add `Filter::apply_image`, which can be implemented by filters that have a faster way to filter an entire image
 - Add `Image::from_fill`
 - Add `LoopCount::count_or`
 - Add `Rgb[a]::from_u32`
@@ -145,14 +146,24 @@ Versions prior to v0.7 are not tagged/released on GitHub.
 - Fix APNG frames keeping the size of the frame before them, and delays with a denominator of zero
 - Fix JPEGs and GIFs that are larger than 65535x65535 being encoded with truncated dimensions
 - Fix blending `Luma` pixels
+- Fix blending `Rgba` pixels rounding down, which made results up to one level too dark
+- Fix images with few unique colors being quantized lossily if their colors change often between neighboring pixels
 - Fix resizing paletted images, which interpolated between indices instead of colors
 - Fix quantizing images to more colors than what can be indexed
 - Fix gradients on lines that are perfectly horizontal or vertical
 - Fix panics when inferring the format of short files, and when parsing hex codes with non-ASCII characters
-- Improve performance when reading from and writing to files
 - The PNG encoder wrote palette entries in the palette color type's own representation, which
   produced a corrupt `PLTE` chunk for any palette whose color was not 3 bytes wide. Entries are now
   normalized to RGB triples.
+
+### Performance
+
+- Improve performance when reading from and writing to files
+- Decoding PNG, JPEG, GIF, and WebP images is up to 3x faster
+- Quantizing images with few unique colors is up to 50x faster
+- `Convolution` and `DynamicConvolution` filters are 2-4x faster, and filtering no longer copies the image beforehand
+- Pasting images is up to 5x faster, and blending `Rgba` pixels is up to 2x faster
+- Rotating, flipping, and cropping images is 1.5-5x faster
 
 ## v0.10.3 (2024-09-23)
 - Fix GIF encoding issues as produced in [#38](https://github.com/jay3332/ril/issues/38)
