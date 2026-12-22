@@ -226,13 +226,9 @@ impl<P: Pixel, W: Write> Encoder<P, W> for PngEncoder<P, W> {
         }
 
         let data = if P::BIT_DEPTH == 1 {
-            pack_bits(image)
+            pack_bits(image).into()
         } else {
-            image
-                .data()
-                .iter()
-                .flat_map(P::as_bytes)
-                .collect::<Vec<_>>()
+            image.bytes()
         };
 
         if let Some(delay) = frame.delay() {
