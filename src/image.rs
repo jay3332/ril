@@ -167,6 +167,9 @@ impl<P: Pixel> Image<P> {
     /// then given callback function which takes two parameters (the x and y coordinates of each
     /// pixel) and returns a pixel.
     ///
+    /// # Panics
+    /// * The width or height is zero, or the image would have more than [`u32::MAX`] pixels.
+    ///
     /// # Example
     /// ```
     /// # use ril::prelude::*;
@@ -180,7 +183,16 @@ impl<P: Pixel> Image<P> {
     /// ```
     #[must_use]
     pub fn from_fn(width: u32, height: u32, f: impl Fn(u32, u32) -> P) -> Self {
-        Self::new(width, height, P::default()).map_pixels_with_coords(|x, y, _| f(x, y))
+        assert_nonzero!(width, height);
+        let len = width
+            .checked_mul(height)
+            .expect("image dimensions are too large");
+
+        let mut pixels = Vec::with_capacity(len as usize);
+        for y in 0..height {
+            extend_mapped(&mut pixels, 0..width, |x| f(x, y));
+        }
+        Self::from_pixels(width, pixels)
     }
 
     /// Creates a new image with the given width and height from the provided fill that implements
@@ -984,8 +996,8 @@ impl<P: Pixel> Image<P> {
     /// Returns the image with each pixel in the image mapped to the given function.
     ///
     /// The function should take the pixel and return another pixel.
-    pub fn map_pixels<T: Pixel>(self, f: impl FnMut(P) -> T) -> Image<T> {
-        self.map_data(|data| data.into_iter().map(f).collect())
+    pub fn map_pixels<T: Pixel>(self, mut f: impl FnMut(P) -> T) -> Image<T> {
+        self.map_data(|data| collect_mapped(data.iter(), |pixel| f(*pixel)))
     }
 
     /// Returns the image with the each pixel in the image mapped to the given function, with
@@ -994,13 +1006,16 @@ impl<P: Pixel> Image<P> {
     /// The function should take the x and y coordinates followed by the pixel and return the new
     /// pixel.
     pub fn map_pixels_with_coords<T: Pixel>(self, f: impl Fn(u32, u32, P) -> T) -> Image<T> {
-        let width = self.width;
+        let width = self.width();
 
         self.map_data(|data| {
-            data.into_iter()
-                .zip(0..)
-                .map(|(p, i)| f(i % width, i / width, p))
-                .collect()
+            let mut pixels = Vec::with_capacity(data.len());
+            for (row, y) in data.chunks_exact(width as usize).zip(0..) {
+                extend_mapped(&mut pixels, row.iter().enumerate(), |(x, pixel)| {
+                    f(x as u32, y, *pixel)
+                });
+            }
+            pixels
         })
     }
 
