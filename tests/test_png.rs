@@ -200,3 +200,14 @@ fn test_png_decode_small_palette_depths() -> ril::Result<()> {
     }
     Ok(())
 }
+
+#[test]
+fn test_png_decode_into_paletted_requires_a_palette() {
+    let mut bytes = Vec::new();
+    Image::new(2, 2, Rgb::white())
+        .encode(ImageFormat::Png, &mut bytes)
+        .unwrap();
+    let result = Image::<Paletted8<Rgb>>::from_bytes(ImageFormat::Png, bytes);
+
+    assert!(matches!(result, Err(ril::Error::UnsupportedColorType)));
+}
