@@ -145,34 +145,6 @@ impl From<std::io::Error> for Error {
     }
 }
 
-#[cfg(feature = "png")]
-impl From<png::EncodingError> for Error {
-    fn from(err: png::EncodingError) -> Self {
-        match err {
-            png::EncodingError::IoError(err) => Self::IoError(err),
-            png::EncodingError::Format(err) => Self::EncodingError(err.to_string()),
-            png::EncodingError::LimitsExceeded => {
-                Self::EncodingError("limits exceeded".to_string())
-            }
-            png::EncodingError::Parameter(err) => Self::EncodingError(err.to_string()),
-        }
-    }
-}
-
-#[cfg(feature = "png")]
-impl From<png::DecodingError> for Error {
-    fn from(err: png::DecodingError) -> Self {
-        match err {
-            png::DecodingError::IoError(err) => Self::IoError(err),
-            png::DecodingError::Format(err) => Self::DecodingError(err.to_string()),
-            png::DecodingError::LimitsExceeded => {
-                Self::DecodingError("limits exceeded".to_string())
-            }
-            png::DecodingError::Parameter(err) => Self::DecodingError(err.to_string()),
-        }
-    }
-}
-
 #[cfg(feature = "jpeg")]
 impl From<jpeg_decoder::Error> for Error {
     fn from(err: jpeg_decoder::Error) -> Self {
