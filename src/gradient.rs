@@ -407,7 +407,10 @@ impl<P: Pixel> Fill<P> for LinearGradientFill<P> {
         let y = y as f64 - self.half_height - self.y;
 
         // Calculate the dot product of the position vector and the angle vector.
-        let t = (x / self.width).mul_add(self.tx, (y / self.height) * self.ty);
+        // A perfectly horizontal or vertical line has no extent along one axis, so that axis does
+        // not contribute to the position.
+        let scale = |value: f64, extent: f64| if extent > 0.0 { value / extent } else { 0.0 };
+        let t = scale(x, self.width).mul_add(self.tx, scale(y, self.height) * self.ty);
 
         // Get the color from the gradient.
         let (r, g, b, a) = self.gradient.at(0.5 + t).to_linear_rgba_u8();
