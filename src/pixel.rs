@@ -784,13 +784,12 @@ impl Pixel for Rgb {
 impl Not for Rgb {
     type Output = Self;
 
-    #[allow(clippy::borrow_as_ptr, clippy::cast_ptr_alignment, clippy::ptr_as_ptr)]
     fn not(self) -> Self::Output {
-        // SAFETY:
-        //   * `(self, 0)` ensures we can cast to `u32` without UB
-        //   * this function is intended to simply invert all 24 bits of the pixel,
-        //     which is exactly what this does
-        unsafe { *(&(!*(&(self, 0u8) as *const _ as *const u32)) as *const _ as *const Self) }
+        Self {
+            r: !self.r,
+            g: !self.g,
+            b: !self.b,
+        }
     }
 }
 
