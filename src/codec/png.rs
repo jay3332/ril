@@ -2,7 +2,7 @@
 
 use super::{
     checksum::crc32,
-    deflate::{deflate_zlib, entropy, Level},
+    deflate::{count_bytes, deflate_zlib, entropy, Level},
     inflate::inflate_zlib,
     simd::{Bytes16, Sum},
     unfilter::unfilter_rows,
@@ -572,6 +572,7 @@ fn write_chunk(out: &mut Vec<u8>, kind: [u8; 4], f: impl FnOnce(&mut Vec<u8>)) {
     out.extend_from_slice(&checksum.to_be_bytes());
 }
 
+multiversion! {
 fn filter_image(
     data: &[u8],
     row_len: usize,
@@ -608,8 +609,10 @@ fn filter_image(
     }
     out
 }
+}
 
 /// Returns the filter for which the result is the easiest to compress.
+#[inline(always)]
 fn best_filter(distance: usize, previous: &[u8], source: &[u8], candidate: &mut [u8]) -> Filter {
     let mut best = (f32::INFINITY, Filter::None);
     for filter in [
@@ -630,9 +633,12 @@ fn best_filter(distance: usize, previous: &[u8], source: &[u8], candidate: &mut 
 
 /// Returns the filter that results in the smallest values, which are usually easy to compress.
 ///
-/// Only adding them up is a lot faster than applying each filter.
+/// Only adding some of them up is a lot faster than applying each filter.
+#[inline(always)]
 fn estimate_filter(distance: usize, previous: &[u8], source: &[u8]) -> Filter {
     const LANES: usize = 16;
+    /// Only a part of the row is looked at, as the others are almost always similar enough.
+    const STEP: usize = LANES * 2;
     /// How many times the sums can be added to before they could overflow.
     const BLOCK: usize = 128;
 
@@ -641,23 +647,23 @@ fn estimate_filter(distance: usize, previous: &[u8], source: &[u8]) -> Filter {
     let load = |values: &[u8], start: usize| Bytes16::new(values[start..].first_chunk().unwrap());
 
     let mut up = 0_u32;
-    for start in (0..len).step_by(BLOCK * LANES) {
+    for start in (0..len).step_by(BLOCK * STEP) {
         let mut sum = Sum::new();
-        for i in (start..len.min(start + BLOCK * LANES)).step_by(LANES) {
+        for i in (start..len.min(start + BLOCK * STEP)).step_by(STEP) {
             let value = load(source, i + split).sub(load(previous, i + split));
             sum = sum.add(value.magnitude());
         }
         up = up.saturating_add(sum.total());
     }
     // Other filters cannot be much better if almost everything is 0 already
-    if up < len as u32 / 64 {
+    if up < len as u32 / 128 {
         return Filter::Up;
     }
 
     let mut costs = [up, 0, 0, 0];
-    for start in (0..len).step_by(BLOCK * LANES) {
+    for start in (0..len).step_by(BLOCK * STEP) {
         let mut sums = [Sum::new(); 3];
-        for i in (start..len.min(start + BLOCK * LANES)).step_by(LANES) {
+        for i in (start..len.min(start + BLOCK * STEP)).step_by(STEP) {
             let (left, above_left) = (load(source, i), load(previous, i));
             let (source, above) = (load(source, i + split), load(previous, i + split));
 
@@ -693,21 +699,15 @@ fn estimate_filter(distance: usize, previous: &[u8], source: &[u8]) -> Filter {
 /// Calculates how many bits are needed to store the given bytes, without considering any repetitions.
 ///
 /// This is a better estimate than the sum of all values, but takes longer.
+#[inline(always)]
 fn row_entropy(row: &[u8]) -> f32 {
     let mut counts = [[0_u32; 256]; 4];
-    let mut chunks = row.chunks_exact(4);
-    for chunk in &mut chunks {
-        for (counts, &byte) in counts.iter_mut().zip(chunk) {
-            counts[byte as usize] += 1;
-        }
-    }
-    for &byte in chunks.remainder() {
-        counts[0][byte as usize] += 1;
-    }
+    count_bytes(&mut counts, row);
     let total: [u32; 256] = std::array::from_fn(|i| counts.iter().map(|counts| counts[i]).sum());
     entropy(&total)
 }
 
+#[inline(always)]
 fn filter_row(filter: Filter, distance: usize, previous: &[u8], source: &[u8], row: &mut [u8]) {
     let split = distance.min(source.len());
     // There is nothing on the left of the first pixel

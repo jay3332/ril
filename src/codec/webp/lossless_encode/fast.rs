@@ -220,13 +220,14 @@ impl Sink for Writer<'_> {
             (g | r << g_len | b << len, len + b_len)
         };
         if self.has_alpha {
-            self.bits.write_all(pixels, |&pixel| {
+            self.bits.write_all(pixels.iter(), |&pixel| {
                 let (color, len) = get_color(pixel);
                 let (alpha, alpha_len) = get(ALPHA + pixel[3] as usize);
                 (color | alpha << len, len + alpha_len)
             });
         } else {
-            self.bits.write_all(pixels, |&pixel| get_color(pixel));
+            self.bits
+                .write_all(pixels.iter(), |&pixel| get_color(pixel));
         }
     }
 

@@ -59,6 +59,8 @@ const fn distance_symbol(distance: usize) -> (usize, u32, u32) {
 /// Compresses the data as a zlib stream, and adds it to the output.
 pub fn deflate_zlib(data: &[u8], level: Level, out: Vec<u8>) -> Vec<u8> {
     let mut out = out;
+    // Memory that ends up not being used is never touched, while growing the output copies it many times
+    out.reserve(data.len() / 2 + 64);
     let flags = if level == Level::Fast { 0x01 } else { 0x9C };
     out.extend_from_slice(&[0x78, flags]);
 
@@ -201,7 +203,7 @@ fn write_lengths(writer: &mut BitWriter, lengths: &[u8], literal_count: usize, i
 }
 
 /// Returns how many zeros there are at the start.
-#[inline]
+#[inline(always)]
 fn count_zeros(data: &[u8]) -> usize {
     const LANES: usize = 32;
 
@@ -223,30 +225,27 @@ fn count_zeros(data: &[u8]) -> usize {
     count + data[count..].iter().take_while(|&&byte| byte == 0).count()
 }
 
-/// Splits data into literals and runs of zeros. `$literals` is called with 8 bytes at a time, `$literal`
-/// with a single one, and `$run` with the length of a run. The first zero of a run is a literal as well.
-macro_rules! for_each_run {
-    ($data:expr, $literals:expr, $literal:expr, $run:expr) => {{
-        let mut data: &[u8] = $data;
-        while let Some((word, rest)) = data.split_first_chunk::<8>() {
-            if u64::from_ne_bytes(*word) != 0 {
-                $literals(word);
-                data = rest;
-                continue;
-            }
-
-            let run = 8 + count_zeros(rest);
-            data = &data[run..];
-            $literal(&0);
-            $run(run - 1);
-        }
-        for byte in data {
-            $literal(byte);
-        }
-    }};
+/// Splits off everything before the next run of zeros, and returns it along with the length of that run.
+///
+/// Only runs that take up at least 8 bytes after a multiple of 8 bytes are found.
+#[inline(always)]
+fn next_run<'a>(data: &mut &'a [u8]) -> (&'a [u8], usize) {
+    let words = data.chunks_exact(8);
+    let count = words.len();
+    let literals = words
+        .take_while(|word| u64::from_ne_bytes((*word).try_into().unwrap()) != 0)
+        .count();
+    if literals == count {
+        return (std::mem::take(data), 0);
+    }
+    let (literals, rest) = data.split_at(literals * 8);
+    let run = 8 + count_zeros(&rest[8..]);
+    *data = &rest[run..];
+    (literals, run)
 }
 
 /// Splits the length of a run into matches, which can never leave less than 3 bytes remaining.
+#[inline(always)]
 fn split_run(mut run: usize, mut f: impl FnMut(usize)) {
     while run > 0 {
         let length = match run {
@@ -259,8 +258,9 @@ fn split_run(mut run: usize, mut f: impl FnMut(usize)) {
     }
 }
 
+/// Combines the codes of 4 literals.
 #[inline(always)]
-fn write_four_literals(writer: &mut BitWriter, table: &[u32; 288], literals: [u8; 4]) {
+const fn combine_literals(table: &[u32; 288], literals: [u8; 4]) -> (u64, u32) {
     // Combining these first is faster than adding each one, as that has to be done in order
     let (code_0, bits_0) = split_code(table[literals[0] as usize]);
     let (code_1, bits_1) = split_code(table[literals[1] as usize]);
@@ -268,7 +268,19 @@ fn write_four_literals(writer: &mut BitWriter, table: &[u32; 288], literals: [u8
     let (code_3, bits_3) = split_code(table[literals[3] as usize]);
     let (first, first_bits) = (code_0 | code_1 << bits_0, bits_0 + bits_1);
     let (second, second_bits) = (code_2 | code_3 << bits_2, bits_2 + bits_3);
-    writer.write(first | second << first_bits, first_bits + second_bits);
+    (first | second << first_bits, first_bits + second_bits)
+}
+
+#[inline(always)]
+fn write_literals(writer: &mut BitWriter, table: &[u32; 288], literals: &[u8]) {
+    let (chunks, rest) = literals.split_at(literals.len() / 4 * 4);
+    writer.write_all(chunks.chunks_exact(4), |chunk| {
+        combine_literals(table, chunk.try_into().unwrap())
+    });
+    for &byte in rest {
+        let (code, bits) = split_code(table[byte as usize]);
+        writer.write(code, bits);
+    }
 }
 
 #[inline(always)]
@@ -290,6 +302,7 @@ fn write_end(writer: &mut BitWriter, codes: &Codes) {
     writer.write(code, bits);
 }
 
+multiversion! {
 fn compress_fast(writer: &mut BitWriter, data: &[u8]) {
     /// Different parts of an image work better with different codes, but storing those takes up space.
     const BLOCK: usize = 256 * 1024;
@@ -312,6 +325,7 @@ fn compress_fast(writer: &mut BitWriter, data: &[u8]) {
         }
         start = end;
     }
+}
 }
 
 /// Literals that are followed by a match.
@@ -356,6 +370,7 @@ impl<'a> FastFinder<'a> {
     }
 
     /// Estimates how much smaller a small part of a block would be with matches.
+    #[inline(always)]
     fn is_worth_it(&mut self, start: usize, end: usize) -> bool {
         const PROBE: usize = 16 * 1024;
         /// How many bits a match takes up on average.
@@ -401,6 +416,7 @@ impl<'a> FastFinder<'a> {
         saved > bits / 6.0
     }
 
+    #[inline(always)]
     fn find_all(&mut self, start: usize, end: usize) {
         self.sequences.clear();
         // The hash uses 8 bytes, even though 2 of them are ignored
@@ -457,15 +473,15 @@ impl<'a> FastFinder<'a> {
         });
     }
 
+    #[inline(always)]
     fn write_block(&self, writer: &mut BitWriter, start: usize, is_last: bool) {
+        let mut counts = [[0; 256]; 4];
         let mut literals = [0; 288];
         let mut distances = [0; 32];
         let mut position = start;
         for sequence in &self.sequences {
             let end = position + sequence.literals as usize;
-            for &byte in &self.data[position..end] {
-                literals[byte as usize] += 1;
-            }
+            count_bytes(&mut counts, &self.data[position..end]);
             position = end + sequence.length as usize;
             if sequence.length > 0 {
                 let symbol = LENGTH_SYMBOLS[sequence.length as usize - 3].0;
@@ -473,19 +489,15 @@ impl<'a> FastFinder<'a> {
                 distances[distance_symbol(sequence.distance as usize + 1).0] += 1;
             }
         }
+        for (symbol, frequency) in literals[..256].iter_mut().enumerate() {
+            *frequency = counts.iter().map(|counts| counts[symbol]).sum();
+        }
 
         let codes = write_header(writer, &mut literals, &mut distances, is_last);
         let mut position = start;
         for sequence in &self.sequences {
             let end = position + sequence.literals as usize;
-            let mut chunks = self.data[position..end].chunks_exact(4);
-            for chunk in &mut chunks {
-                write_four_literals(writer, &codes.literals, chunk.try_into().unwrap());
-            }
-            for &byte in chunks.remainder() {
-                let (code, bits) = split_code(codes.literals[byte as usize]);
-                writer.write(code, bits);
-            }
+            write_literals(writer, &codes.literals, &self.data[position..end]);
             position = end + sequence.length as usize;
             if sequence.length > 0 {
                 write_match(
@@ -500,13 +512,29 @@ impl<'a> FastFinder<'a> {
     }
 }
 
+/// Counts how often each byte is used, spread across multiple tables.
+///
+/// This is a lot faster than a single one if the same counter is updated many times in a row.
+#[inline(always)]
+pub fn count_bytes(counts: &mut [[u32; 256]; 4], data: &[u8]) {
+    let mut chunks = data.chunks_exact(4);
+    for chunk in &mut chunks {
+        for (counts, &byte) in counts.iter_mut().zip(chunk) {
+            counts[byte as usize] += 1;
+        }
+    }
+    for &byte in chunks.remainder() {
+        counts[0][byte as usize] += 1;
+    }
+}
+
 /// Writes a block where runs of zeros are the only matches.
+#[inline(always)]
 fn write_runs(writer: &mut BitWriter, block: &[u8], is_last: bool) {
     /// Only a part of the data is used to estimate how often each symbol is used.
     const SAMPLE: usize = 1024;
     const SAMPLE_EVERY: usize = 8;
 
-    // Counting is a lot faster if the same counter is not updated many times in a row
     let mut counts = [[0_u32; 256]; 4];
     let mut lengths = [0_u32; 32];
     let mut distances = [0; 32];
@@ -516,16 +544,17 @@ fn write_runs(writer: &mut BitWriter, block: &[u8], is_last: bool) {
         SAMPLE
     };
     for sample in block.chunks(interval) {
-        for_each_run!(
-            &sample[..sample.len().min(SAMPLE)],
-            |word: &[u8; 8]| for (i, &byte) in word.iter().enumerate() {
-                counts[i & 3][byte as usize] += 1;
-            },
-            |byte: &u8| counts[0][*byte as usize] += 1,
-            |run| split_run(run, |length| {
-                lengths[LENGTH_SYMBOLS[length - 3].0 as usize] += 1;
-            })
-        );
+        let mut rest = &sample[..sample.len().min(SAMPLE)];
+        while !rest.is_empty() {
+            let (literals, run) = next_run(&mut rest);
+            count_bytes(&mut counts, literals);
+            if run > 0 {
+                counts[0][0] += 1;
+                split_run(run - 1, |length| {
+                    lengths[LENGTH_SYMBOLS[length - 3].0 as usize] += 1;
+                });
+            }
+        }
     }
 
     // Anything could be in the parts that were skipped, so every symbol needs to have a code
@@ -542,26 +571,25 @@ fn write_runs(writer: &mut BitWriter, block: &[u8], is_last: bool) {
     let codes = write_header(writer, &mut literals, &mut distances, is_last);
     let table = &codes.literals;
     let (distance_code, distance_bits) = split_code(codes.distances[0]);
-    for_each_run!(
-        block,
-        |word: &[u8; 8]| {
-            let (first, second) = word.split_at(4);
-            write_four_literals(writer, table, first.try_into().unwrap());
-            write_four_literals(writer, table, second.try_into().unwrap());
-        },
-        |byte: &u8| {
-            let (code, bits) = split_code(table[*byte as usize]);
-            writer.write(code, bits);
-        },
-        |run| split_run(run, |length| {
+    let mut rest = block;
+    while !rest.is_empty() {
+        let (literals, run) = next_run(&mut rest);
+        write_literals(writer, table, literals);
+        if run == 0 {
+            continue;
+        }
+        // The first zero of a run is a literal as well
+        let (code, bits) = split_code(table[0]);
+        writer.write(code, bits);
+        split_run(run - 1, |length| {
             let (symbol, extra_bits) = LENGTH_SYMBOLS[length - 3];
             let (code, bits) = split_code(table[symbol as usize + 257]);
             let extra = length as u64 - u64::from(LENGTH_BASE[symbol as usize]);
             writer.add(code, bits);
             writer.add(extra, u32::from(extra_bits));
             writer.write(distance_code, distance_bits);
-        })
-    );
+        });
+    }
     write_end(writer, &codes);
 }
 
@@ -655,7 +683,7 @@ impl<'a> Matcher<'a> {
 }
 
 /// Returns how many bytes are the same at the start of two slices of the same length.
-#[inline]
+#[inline(always)]
 pub fn matching_bytes(a: &[u8], b: &[u8]) -> usize {
     let mut length = 0;
     for (a, b) in a.chunks_exact(8).zip(b.chunks_exact(8)) {

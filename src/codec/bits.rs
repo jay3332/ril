@@ -55,12 +55,18 @@ impl BitWriter {
     /// Writes up to 56 bits for each value. This is faster than writing them one by one, as it only has to be
     /// checked once whether there is enough space.
     #[inline(always)]
-    pub fn write_all<T>(&mut self, values: &[T], get: impl Fn(&T) -> (u64, u32)) {
-        self.out.reserve((values.len() + 1) * 8);
+    pub fn write_all<T>(
+        &mut self,
+        values: impl ExactSizeIterator<Item = T>,
+        get: impl Fn(T) -> (u64, u32),
+    ) {
+        let count = values.len();
+        self.out.reserve((count + 1) * 8);
         let (mut buffer, mut len) = (self.buffer, self.len);
         let mut position = self.out.len();
         let start = self.out.as_mut_ptr();
-        for value in values {
+        // This does not trust the iterator to be right about its length
+        for value in values.take(count) {
             let (bits, bit_len) = get(value);
             assert!(bit_len <= 56);
             buffer |= bits << len;
