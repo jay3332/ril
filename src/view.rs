@@ -211,7 +211,7 @@ impl<'img, P: Pixel> ImageView<'img, P> {
     }
 
     /// Iterates over each row of pixels in the view.
-    #[must_use]
+    #[must_use = "iterators are lazy and do nothing unless consumed"]
     pub fn rows(&self) -> impl DoubleEndedIterator<Item = &'img [P]> + ExactSizeIterator {
         let width = self.width() as usize;
         // Not using `chunks_exact`, as the last row does not have to be as long as the stride
@@ -731,13 +731,13 @@ impl<'img, P: Pixel> ImageViewMut<'img, P> {
     }
 
     /// Iterates over each row of pixels in the view.
-    #[must_use]
+    #[must_use = "iterators are lazy and do nothing unless consumed"]
     pub fn rows(&self) -> impl DoubleEndedIterator<Item = &[P]> + ExactSizeIterator {
         self.as_view().rows()
     }
 
     /// Mutably iterates over each row of pixels in the view.
-    #[must_use]
+    #[must_use = "iterators are lazy and do nothing unless consumed"]
     pub fn rows_mut(&mut self) -> impl DoubleEndedIterator<Item = &mut [P]> + ExactSizeIterator {
         let width = self.width() as usize;
         self.data
