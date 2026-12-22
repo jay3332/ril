@@ -210,7 +210,7 @@ impl<C: Default, P: Pixel> HasEncoderMetadata<C, P> for &ImageSequence<P> {
 /// encoder. Not all encoders will use/consider all of these options.
 ///
 /// # See Also
-/// - [`Encoder::prepare`] for more information on how to use this.
+/// - [`Encoder::new`] for more information on how to use this.
 /// - [`Encoder::encode_static`] to encode a static [`Image`].
 /// - [`Encoder::encode_sequence`] to encode an [`ImageSequence`].
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
@@ -452,7 +452,7 @@ impl<C: Default, P: Pixel> DerefMut for EncoderMetadataWithConfig<C, P> {
 ///   encoder implementation.
 /// - If you provide an image, frame, or sequence as metadata, you are only registering metadata,
 ///   the image or frame itself will **not** be encoded yet. You would have to make a call to
-///   [`Self::encode_frame`] to encode the image or frame.
+///   [`Self::add_frame`] to encode the image or frame.
 /// - Use [`EncoderMetadata::from`] to create encoder metadata from an image, frame, or sequence.
 ///
 /// ## Example: Creating an encoder with manually configured metadata
@@ -492,7 +492,7 @@ impl<C: Default, P: Pixel> DerefMut for EncoderMetadataWithConfig<C, P> {
 /// All frame and loops counts for the following encoders **must** be anticipated prior to
 /// encoding:
 ///
-/// * [`PngEncoder`]
+/// * `PngEncoder`
 ///
 /// This is a limitation caused by the way these encoders/codecs are implemented. For example, in
 /// the PNG format, the frame and loop counts are stored in the header of the file, which is
@@ -577,7 +577,7 @@ pub trait Encoder<P: Pixel, W: Write>: Sized {
     ///   encoder implementation.
     /// - If you provide an image or frame as metadata, you are only registering metadata, the
     ///   image or frame itself will **not** be encoded yet. You would have to make a call to
-    ///   [`Self::encode_frame`] to encode the image or frame.
+    ///   [`Self::add_frame`] to encode the image or frame.
     ///
     /// # Errors
     /// * An error occured during encoding.

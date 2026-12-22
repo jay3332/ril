@@ -103,7 +103,7 @@
 //! which are found in the prelude. There are also grayscale counterparts, such as [`Luma`].
 //!
 //! ### Reading from a byte stream
-//! You can also read from raw bytes using [`from_bytes`][Image::decode_from_bytes]:
+//! You can also read from raw bytes using [`from_bytes`][Image::from_bytes]:
 //!
 //! ```ignore
 //! # use ril::prelude::*;

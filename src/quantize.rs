@@ -46,7 +46,7 @@ impl Default for Quantizer {
 }
 
 impl Quantizer {
-    /// Creates a new [`QuantizerConfig`] with default settings.
+    /// Creates a new [`Quantizer`] with default settings.
     #[must_use]
     pub fn new() -> Self {
         Self::default()
