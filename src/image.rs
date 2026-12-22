@@ -713,6 +713,8 @@ impl<P: Pixel> Image<P> {
 
     /// Inverts this image in place.
     ///
+    /// For anything with alpha, alpha is not inverted.
+    ///
     /// For paletted images this inverts the palette rather than the pixels, so it costs one
     /// operation per palette entry no matter how large the image is.
     ///

@@ -1177,12 +1177,13 @@ impl Rgba {
 impl Not for Rgba {
     type Output = Self;
 
+    /// Inverts the color of this pixel. The alpha value is left unchanged.
     fn not(self) -> Self::Output {
         Self {
             r: !self.r,
             g: !self.g,
             b: !self.b,
-            a: !self.a,
+            a: self.a,
         }
     }
 }
