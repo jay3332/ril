@@ -2,9 +2,9 @@ use super::{
     arithmetic::BoolReader,
     filter::{filter_chroma, filter_luma_normal, filter_luma_simple, Strength},
     predict::{
-        add_blocks, add_constants, inverse_constants, predict_large, predict_small, Pixels, CHROMA,
-        DC, DOWN_LEFT, DOWN_RIGHT, HORIZONTAL, HORIZONTAL_DOWN, HORIZONTAL_UP, LUMA, STRIDE,
-        TRUE_MOTION, VERTICAL, VERTICAL_LEFT, VERTICAL_RIGHT,
+        add_blocks, add_constants, inverse_constants, load_neighbors, predict_large, predict_small,
+        Bottom, Pixels, CHROMA, DC, DOWN_LEFT, DOWN_RIGHT, HORIZONTAL, HORIZONTAL_DOWN,
+        HORIZONTAL_UP, LUMA, STRIDE, TRUE_MOTION, VERTICAL, VERTICAL_LEFT, VERTICAL_RIGHT,
     },
     tables::{
         TokenProbabilities, AC_FACTORS, BANDS, BLOCK_MODE_PROBABILITIES, DC_FACTORS,
@@ -52,13 +52,6 @@ struct Neighbor {
     constants: bool,
     /// The modes of 4x4 blocks.
     modes: [u8; 4],
-}
-
-/// The pixels at the bottom of a macroblock, before any filters are applied.
-#[derive(Copy, Clone)]
-struct Bottom {
-    luma: [u8; 16],
-    chroma: [[u8; 8]; 2],
 }
 
 struct Macroblock {
@@ -498,44 +491,6 @@ struct Decoder<'a> {
 }
 
 impl Decoder<'_> {
-    /// Sets the pixels around a macroblock.
-    fn load_neighbors(&mut self, x: usize, y: usize) {
-        let blocks = [(LUMA, 16), (CHROMA[0], 8), (CHROMA[1], 8)];
-        for (start, size) in blocks {
-            // There is one more for the corner
-            for y in 0..=size {
-                let start = start + y * STRIDE - STRIDE;
-                self.pixels[start - 1] = if x > 0 {
-                    self.pixels[start + size - 1]
-                } else {
-                    129
-                };
-            }
-        }
-        if y == 0 {
-            for (start, size) in blocks {
-                self.pixels[start - STRIDE - 1..][..=size].fill(127);
-            }
-            self.pixels[LUMA - STRIDE + 16..][..4].fill(127);
-        } else {
-            let above = &self.bottoms[x];
-            self.pixels[LUMA - STRIDE..][..16].copy_from_slice(&above.luma);
-            for (start, above) in CHROMA.into_iter().zip(above.chroma) {
-                self.pixels[start - STRIDE..][..8].copy_from_slice(&above);
-            }
-            let upper_right: [u8; 4] =
-                self.bottoms.get(x + 1).map_or([above.luma[15]; 4], |next| {
-                    *next.luma.first_chunk().unwrap()
-                });
-            self.pixels[LUMA - STRIDE + 16..][..4].copy_from_slice(&upper_right);
-        }
-        // Blocks further down also use what is above of the entire macroblock
-        let upper_right: [u8; 4] = *self.pixels[LUMA - STRIDE + 16..].first_chunk().unwrap();
-        for y in [3, 7, 11] {
-            self.pixels[LUMA + y * STRIDE + 16..][..4].copy_from_slice(&upper_right);
-        }
-    }
-
     fn reconstruct(
         &mut self,
         (x, y): (usize, usize),
@@ -543,7 +498,7 @@ impl Decoder<'_> {
         coefficients: &[i16; 384],
         contents: &[Content; 24],
     ) {
-        self.load_neighbors(x, y);
+        load_neighbors(&mut self.pixels, &self.bottoms, x, y);
         let pixels = &mut self.pixels;
         let blocks = to_blocks(coefficients);
         let neighbors = (x > 0, y > 0);
@@ -578,11 +533,7 @@ impl Decoder<'_> {
         }
 
         // The next row uses pixels that are not filtered yet, so these have to be stored on their own
-        let bottom = &mut self.bottoms[x];
-        bottom.luma = *pixels[LUMA + 15 * STRIDE..].first_chunk().unwrap();
-        for (bottom, start) in bottom.chroma.iter_mut().zip(CHROMA) {
-            *bottom = *pixels[start + 7 * STRIDE..].first_chunk().unwrap();
-        }
+        self.bottoms[x] = Bottom::new(pixels);
         let rows = &mut self.rows;
         for y in 0..16 {
             let start = (16 + y) * rows.luma_stride + MARGIN + x * 16;
@@ -622,7 +573,7 @@ impl Decoder<'_> {
     }
 }
 
-const fn to_blocks(coefficients: &[i16; 384]) -> &[[i16; 16]; 24] {
+fn to_blocks(coefficients: &[i16; 384]) -> &[[i16; 16]; 24] {
     // SAFETY: both have the same size and alignment
     unsafe { &*std::ptr::from_ref(coefficients).cast() }
 }
@@ -641,13 +592,7 @@ pub fn decode(data: &[u8], mut write_row: impl FnMut(&[u8])) -> DecodeResult<()>
     let (luma_stride, chroma_stride) = (columns * 16 + 3 * MARGIN, columns * 8 + 3 * MARGIN);
     let mut decoder = Decoder {
         header: &header,
-        bottoms: vec![
-            Bottom {
-                luma: [0; 16],
-                chroma: [[0; 8]; 2]
-            };
-            columns
-        ],
+        bottoms: vec![Bottom::default(); columns],
         pixels: [0; STRIDE * 26],
         rows: Rows {
             luma: vec![0; luma_stride * 32],
@@ -691,6 +636,8 @@ pub fn decode(data: &[u8], mut write_row: impl FnMut(&[u8])) -> DecodeResult<()>
                 );
             }
             decoder.reconstruct((x, y), &macroblock, &coefficients, &contents);
+            #[cfg(test)]
+            super::tests::record(&decoder.pixels);
             let is_empty = contents.iter().all(|&content| content == Content::Empty);
             if !macroblock.is_skipped {
                 coefficients.fill(0);
