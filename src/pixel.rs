@@ -1739,8 +1739,8 @@ impl From<Luma> for BitPixel {
 impl From<Rgb> for Luma {
     #[inline]
     fn from(Rgb { r, g, b }: Rgb) -> Self {
-        #[allow(clippy::cast_sign_loss, clippy::cast_possible_truncation)]
-        Self(f32::from(b).mul_add(0.114, f32::from(r).mul_add(0.299, f32::from(g) * 0.587)) as u8)
+        let (r, g, b) = (u32::from(r), u32::from(g), u32::from(b));
+        Self(((r * 299 + g * 587 + b * 114) / 1000) as u8)
     }
 }
 
