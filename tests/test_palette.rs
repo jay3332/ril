@@ -318,6 +318,26 @@ fn test_encode_paletted_in_every_format() -> ril::Result<()> {
 }
 
 #[test]
+fn test_resize_paletted_in_color_space() {
+    // The index halfway between red and blue is green, which must not appear
+    let palette = vec![
+        Rgb::new(255, 0, 0),
+        Rgb::new(0, 255, 0),
+        Rgb::new(0, 0, 255),
+        Rgb::new(128, 0, 128),
+    ];
+    let image = Image::<Paletted8<Rgb>>::from_paletted_pixels(2, palette, [0, 2]).resized(
+        9,
+        1,
+        ResizeAlgorithm::Bilinear,
+    );
+
+    let indices = image.data().iter().map(|p| p.index()).collect::<Vec<_>>();
+    assert_eq!((indices[0], indices[4], indices[8]), (0, 3, 2));
+    assert!(!indices.contains(&1));
+}
+
+#[test]
 fn test_convert_to_paletted_with_many_colors() {
     let image = Image::from_fn(32, 32, |x, y| Rgb::new(x as u8 * 8, y as u8 * 8, 0));
     let paletted = Image::<Paletted8<Rgb>>::from(image.clone());
