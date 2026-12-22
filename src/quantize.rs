@@ -2,7 +2,10 @@
 
 #[cfg_attr(not(feature = "quantize"), allow(unused_imports))]
 use crate::{palette::MAX_PALETTE_LEN, Pixel, TrueColor};
-use std::collections::HashMap;
+use std::{
+    collections::HashMap,
+    hash::{BuildHasherDefault, Hasher},
+};
 
 #[cfg(feature = "quantize")]
 use color_quant::NeuQuant;
@@ -115,6 +118,27 @@ impl Quantizer {
     }
 }
 
+/// A fast hasher for colors that are packed into a [`u32`]. This does not need to be resistant to
+/// collisions on purpose, since there are never more entries than what fits in a palette.
+#[derive(Default)]
+struct ColorHasher(u64);
+
+impl Hasher for ColorHasher {
+    fn write(&mut self, bytes: &[u8]) {
+        for &byte in bytes {
+            self.write_u32(u32::from(byte));
+        }
+    }
+
+    fn write_u32(&mut self, value: u32) {
+        self.0 = (self.0 ^ u64::from(value)).wrapping_mul(0x9E37_79B9_7F4A_7C15);
+    }
+
+    fn finish(&self) -> u64 {
+        self.0 ^ (self.0 >> 32)
+    }
+}
+
 /// Quantize an image with under 256 colors, panics otherwise. Returns `(palette, image_data)`.
 ///
 /// # Errors
@@ -127,35 +151,46 @@ pub fn quantize_simple<P: TrueColor>(
     // Indices are 8 bits wide, so a larger palette could not be addressed
     let palette_size = config.palette_size.min(MAX_PALETTE_LEN);
     let mut palette = Vec::with_capacity(palette_size);
-    let mut lookup = HashMap::with_capacity(palette_size);
+    let mut lookup = HashMap::<u32, u8, BuildHasherDefault<ColorHasher>>::with_capacity_and_hasher(
+        palette_size,
+        BuildHasherDefault::default(),
+    );
+    // Neighboring pixels are often the same, which avoids having to look them up
+    let mut last = None;
 
-    let quantized = pixels
-        .iter()
-        .map(|pixel| {
-            let key @ (r, g, b, mut a) = pixel.as_rgba_tuple();
-            let mut maybe_err = None;
+    let mut quantized = Vec::with_capacity(pixels.len());
+    for pixel in pixels {
+        let (r, g, b, mut a) = pixel.as_rgba_tuple();
+        let key = u32::from_be_bytes([r, g, b, a]);
 
-            let result = *lookup.entry(key).or_insert_with(|| {
-                if palette.len() >= palette_size {
-                    maybe_err = Some(crate::Error::QuantizationOverflow {
-                        unique_colors: palette.len(),
-                        palette_size,
-                    });
-                    return 0;
+        let index = match last {
+            Some((last_key, index)) if last_key == key => index,
+            _ => {
+                if let Some(&index) = lookup.get(&key) {
+                    index
+                } else {
+                    if palette.len() >= palette_size {
+                        return Err(crate::Error::QuantizationOverflow {
+                            unique_colors: palette.len() + 1,
+                            palette_size,
+                        });
+                    }
+                    if config.gif_optimization {
+                        // GIFs only accept one transparent color, for which this color is fully
+                        // transparent, otherwise the color is fully opaque. Only account for fully
+                        // transparent pixels. So this information is not lost during encoding.
+                        a = if a == 0 { 0 } else { 255 };
+                    }
+                    let index = palette.len() as u8;
+                    palette.push(P::from_rgba_tuple((r, g, b, a)));
+                    lookup.insert(key, index);
+                    index
                 }
-                if config.gif_optimization {
-                    // GIFs only accept one transparent color, for which this color is fully
-                    // transparent, otherwise the color is fully opaque. Only account for fully
-                    // transparent pixels. So this information is not lost during encoding.
-                    a = if a == 0 { 0 } else { 255 };
-                }
-                palette.push(P::from_rgba_tuple((r, g, b, a)));
-                palette.len() - 1
-            }) as u8;
-
-            maybe_err.map_or(Ok(result), Err)
-        })
-        .collect::<crate::Result<_>>()?;
+            }
+        };
+        last = Some((key, index));
+        quantized.push(index);
+    }
 
     Ok((palette, quantized))
 }
@@ -175,9 +210,10 @@ pub fn quantize_lossy<P: TrueColor>(
     let pixels = pixels.as_ref();
     let palette_size = config.palette_size.min(MAX_PALETTE_LEN);
     if config.fallback_to_lossless {
-        let count = pixels.windows(2).filter(|win| win[0] != win[1]).count() + 1;
-        if count <= palette_size {
-            return quantize_simple::<P>(pixels, config);
+        // This stops as soon as there are too many unique colors
+        match quantize_simple::<P>(pixels, config) {
+            Err(crate::Error::QuantizationOverflow { .. }) => (),
+            result => return result,
         }
     }
 
