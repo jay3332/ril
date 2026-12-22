@@ -1,8 +1,18 @@
 //! Checksums that are used by PNG.
 
+const MODULO: u32 = 65521;
+
 /// Calculates the Adler-32 checksum of the data.
 pub fn adler32(data: &[u8]) -> u32 {
-    const MODULO: u32 = 65521;
+    #[cfg(target_arch = "x86_64")]
+    if std::arch::is_x86_feature_detected!("avx2") {
+        // SAFETY: the feature is available
+        return unsafe { adler32_avx2(data) };
+    }
+    adler32_generic(data)
+}
+
+fn adler32_generic(data: &[u8]) -> u32 {
     const LANES: usize = 16;
     /// Few enough bytes for the sum of each lane to fit into 16 bits.
     const BLOCK: usize = 256 * LANES;
@@ -30,6 +40,62 @@ pub fn adler32(data: &[u8]) -> u32 {
             a += u32::from(sum);
             b += u32::from(sum) * (LANES - i) as u32;
         }
+        for &byte in chunks.remainder() {
+            a += u32::from(byte);
+            b += a;
+        }
+        a %= MODULO;
+        b %= MODULO;
+    }
+    b << 16 | a
+}
+
+#[cfg(target_arch = "x86_64")]
+#[target_feature(enable = "avx2")]
+unsafe fn adler32_avx2(data: &[u8]) -> u32 {
+    #[allow(clippy::wildcard_imports)]
+    use std::arch::x86_64::*;
+
+    const LANES: usize = 32;
+    /// Few enough bytes for all sums to fit into 32 bits.
+    const BLOCK: usize = 5552 / LANES * LANES;
+    const WEIGHTS: [i8; LANES] = {
+        let mut weights = [0; LANES];
+        let mut i = 0;
+        while i < LANES {
+            weights[i] = (LANES - i) as i8;
+            i += 1;
+        }
+        weights
+    };
+
+    let add_lanes = |values: __m256i| {
+        let mut lanes = [0_u32; 8];
+        // SAFETY: this writes exactly 32 bytes
+        unsafe { _mm256_storeu_si256(lanes.as_mut_ptr().cast(), values) };
+        lanes.iter().sum::<u32>()
+    };
+
+    let (mut a, mut b) = (1, 0);
+    let zero = _mm256_setzero_si256();
+    let ones = _mm256_set1_epi16(1);
+    let weights = _mm256_loadu_si256(WEIGHTS.as_ptr().cast());
+    for block in data.chunks(BLOCK) {
+        let mut sums = zero;
+        let mut sums_of_sums = zero;
+        let mut weighted = zero;
+        let mut chunks = block.chunks_exact(LANES);
+        let len = chunks.len() * LANES;
+        for chunk in &mut chunks {
+            let chunk = _mm256_loadu_si256(chunk.as_ptr().cast());
+            sums_of_sums = _mm256_add_epi32(sums_of_sums, sums);
+            sums = _mm256_add_epi32(sums, _mm256_sad_epu8(chunk, zero));
+            let pairs = _mm256_maddubs_epi16(chunk, weights);
+            weighted = _mm256_add_epi32(weighted, _mm256_madd_epi16(pairs, ones));
+        }
+
+        b += a * len as u32 + add_lanes(sums_of_sums) * LANES as u32 + add_lanes(weighted);
+        a += add_lanes(sums);
         for &byte in chunks.remainder() {
             a += u32::from(byte);
             b += a;
@@ -73,6 +139,11 @@ pub fn crc32(crc: u32, data: &[u8]) -> u32 {
         // SAFETY: the feature is available
         return unsafe { crc32_aarch64(crc, data) };
     }
+    #[cfg(target_arch = "x86_64")]
+    if data.len() >= 128 && std::arch::is_x86_feature_detected!("pclmulqdq") {
+        // SAFETY: the feature is available
+        return unsafe { crc32_x86_64(crc, data) };
+    }
     crc32_tables(crc, data)
 }
 
@@ -111,6 +182,57 @@ unsafe fn crc32_aarch64(crc: u32, data: &[u8]) -> u32 {
     !crc
 }
 
+/// Shifts 64 bytes at a time over the ones that follow, which does not change the checksum of the entire data.
+///
+/// See "Fast CRC Computation for Generic Polynomials Using PCLMULQDQ Instruction" by Intel.
+#[cfg(target_arch = "x86_64")]
+#[target_feature(enable = "pclmulqdq")]
+unsafe fn crc32_x86_64(crc: u32, data: &[u8]) -> u32 {
+    use std::arch::x86_64::{
+        __m128i, _mm_clmulepi64_si128, _mm_cvtsi32_si128, _mm_loadu_si128, _mm_set_epi64x,
+        _mm_storeu_si128, _mm_xor_si128,
+    };
+
+    #[inline]
+    #[target_feature(enable = "pclmulqdq")]
+    unsafe fn fold(value: __m128i, next: __m128i, by: __m128i) -> __m128i {
+        let low = _mm_clmulepi64_si128::<0x00>(value, by);
+        let high = _mm_clmulepi64_si128::<0x11>(value, by);
+        _mm_xor_si128(_mm_xor_si128(low, high), next)
+    }
+    let load = |chunk: &[u8]| {
+        let chunk: &[u8; 16] = chunk.try_into().unwrap();
+        // SAFETY: this reads exactly 16 bytes
+        unsafe { _mm_loadu_si128(chunk.as_ptr().cast()) }
+    };
+
+    let by_64 = _mm_set_epi64x(0x1_C6E4_1596, 0x1_5444_2BD4);
+    let by_16 = _mm_set_epi64x(0x0_CCAA_009E, 0x1_7519_97D0);
+
+    let (first, rest) = data.split_at(64);
+    let mut lanes = [0, 16, 32, 48].map(|i| load(&first[i..i + 16]));
+    lanes[0] = _mm_xor_si128(lanes[0], _mm_cvtsi32_si128(!crc as i32));
+    let mut chunks = rest.chunks_exact(64);
+    for chunk in &mut chunks {
+        for (i, lane) in lanes.iter_mut().enumerate() {
+            *lane = fold(*lane, load(&chunk[i * 16..i * 16 + 16]), by_64);
+        }
+    }
+    let [mut value, second, third, fourth] = lanes;
+    for next in [second, third, fourth] {
+        value = fold(value, next, by_16);
+    }
+    let mut chunks = chunks.remainder().chunks_exact(16);
+    for chunk in &mut chunks {
+        value = fold(value, load(chunk), by_16);
+    }
+
+    let mut bytes = [0; 16];
+    _mm_storeu_si128(bytes.as_mut_ptr().cast(), value);
+    // The initial value is already a part of the bytes, so this has to start from 0
+    crc32_tables(crc32_tables(!0, &bytes), chunks.remainder())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -125,12 +247,17 @@ mod tests {
             .map(|i| (i * i >> 3) as u8)
             .collect::<Vec<_>>();
         assert_eq!(crc32(0, &data), crc32_tables(0, &data));
+        for len in 0..300 {
+            let data = &data[len..len * 2];
+            assert_eq!(crc32(123, data), crc32_tables(123, data));
+        }
         let (mut a, mut b) = (1, 0);
         for &byte in &data {
             a = (a + u32::from(byte)) % 65521;
             b = (b + a) % 65521;
         }
         assert_eq!(adler32(&data), b << 16 | a);
+        assert_eq!(adler32_generic(&data), b << 16 | a);
         // The largest sums possible
         let ones = [255; 5552 * 2];
         let (mut a, mut b) = (1, 0);
@@ -139,5 +266,6 @@ mod tests {
             b = (b + a) % 65521;
         }
         assert_eq!(adler32(&ones), b << 16 | a);
+        assert_eq!(adler32_generic(&ones), b << 16 | a);
     }
 }
