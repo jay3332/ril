@@ -115,18 +115,15 @@ impl<P: Pixel, W: Write> Encoder<P, W> for JpegEncoder<P, W> {
                 |p| p.as_rgba().as_bytes(),
                 |c| c.as_rgba().as_bytes(),
             )?,
-            _ => image
-                .data()
-                .iter()
-                .flat_map(P::as_bytes)
-                .collect::<Vec<_>>(),
+            _ => image.bytes(),
         };
 
         match self.special_case {
             JpegSpecialCase::L1 => data
+                .to_mut()
                 .iter_mut()
                 .for_each(|p| *p = if *p > 0 { 255 } else { 0 }),
-            JpegSpecialCase::LA1 => data = data.into_iter().step_by(2).collect(),
+            JpegSpecialCase::LA1 => data = data.iter().copied().step_by(2).collect(),
             JpegSpecialCase::None => (),
         }
 

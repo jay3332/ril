@@ -97,7 +97,7 @@ impl FilterType {
             _ => panic!("Unsupported bit depth"),
         };
 
-        let buffer = data.iter().flat_map(P::as_bytes).collect::<Vec<_>>();
+        let buffer = P::slice_as_bytes(data);
         // We are able to unwrap here since we validated the buffer throughout the creation of the image.
         let src =
             ImageRef::new(src_width, src_height, &buffer, pixel_type).expect("Invalid buffer size");
