@@ -140,8 +140,8 @@ impl ImageFormat {
         } else if sample.len() > 11 && &sample[8..12] == b"WEBP" {
             Self::WebP
         } else if (sample.starts_with(b"\x49\x49\x2A\0") || sample.starts_with(b"\x4D\x4D\0\x2A"))
-            && sample[8] != 0x43
-            && sample[9] != 0x52
+            // Canon CR2 files are TIFF-based, but are not TIFF images
+            && sample.get(8..10) != Some(b"CR")
         {
             Self::Tiff
         } else {
