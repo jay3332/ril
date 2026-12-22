@@ -8,3 +8,22 @@ fn test_hex_codes_reject_multi_byte_characters() {
         assert!(matches!(Rgba::from_hex(hex), Err(Error::InvalidHexCode(_))));
     }
 }
+
+#[test]
+fn test_lines_and_polygons_with_gradients() {
+    let (red, blue) = (Rgb::new(255, 0, 0), Rgb::new(0, 0, 255));
+    let gradient = || LinearGradient::new().with_colors([red, blue]);
+
+    let mut image = Image::new(32, 32, Rgb::black());
+    image.draw(&Line::new((2, 4), (30, 4), gradient()));
+    assert_eq!(image.pixel(2, 4), &red);
+    assert!(image.pixel(29, 4).b > 200);
+
+    image.draw(&Line::new((1, 8), (28, 20), gradient()));
+    image.draw(
+        &Polygon::from_vertices([(4, 4), (28, 8), (16, 28)])
+            .with_fill(gradient())
+            .with_antialiased(true),
+    );
+    assert_ne!(image.pixel(16, 16), &Rgb::black());
+}
