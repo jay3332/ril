@@ -813,8 +813,21 @@ impl<P: Pixel> Image<P> {
     }
 
     /// Takes this image and inverts it. Useful for method chaining.
+    ///
+    /// This is the same as `!image`, which can be hard to read in longer method chains.
+    ///
+    /// # Example
+    /// ```
+    /// # use ril::prelude::*;
+    /// # fn main() -> ril::Result<()> {
+    /// let image = Image::new(4, 4, Rgb::black());
+    /// let result = image.cropped(0, 0, 2, 2).inverted().darkened(55);
+    ///
+    /// assert_eq!(result.pixel(0, 0), &Rgb::new(200, 200, 200));
+    /// # Ok(())
+    /// # }
+    /// ```
     #[must_use]
-    #[deprecated(note = "use the `Not` trait instead (e.g. `!image`)")]
     pub fn inverted(mut self) -> Self
     where
         P::Color: Not<Output = P::Color>,
