@@ -253,6 +253,7 @@ macro_rules! gradient_methods {
         /// # Panics
         /// * If any of the positions are outside of the range `[0.0, 1.0]`. For auto-normalized
         ///   positions, see [`Self::with_colors`].
+        #[must_use]
         pub fn with_colors_and_positions<I: IntoIterator<Item = (P, f64)>>(
             mut self,
             iter: I,
