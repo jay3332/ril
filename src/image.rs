@@ -79,6 +79,20 @@ macro_rules! assert_nonzero {
     }};
 }
 
+/// Resolves the dimensions of `len` pixels laid out in rows of `width`.
+fn shape_pixels(width: u32, len: usize) -> (NonZeroU32, NonZeroU32) {
+    let width = NonZeroU32::new(width).expect("width must be non-zero");
+    let len = u32::try_from(len).expect("image has too many pixels");
+    assert_eq!(
+        len % width,
+        0,
+        "length of pixels must be a multiple of the image width",
+    );
+
+    let height = NonZeroU32::new(len / width).expect("image must have at least one pixel");
+    (width, height)
+}
+
 impl<P: Pixel> Image<P> {
     /// Creates a new image with the given width and height, with all pixels being set
     /// intially to `fill`.
@@ -88,6 +102,7 @@ impl<P: Pixel> Image<P> {
     ///
     /// # Panics
     /// * `width` or `height` is zero.
+    /// * The image would have more than `u32::MAX` pixels.
     ///
     /// # Example
     /// ```
@@ -105,11 +120,14 @@ impl<P: Pixel> Image<P> {
     #[must_use]
     pub fn new(width: u32, height: u32, fill: P) -> Self {
         assert_nonzero!(width, height);
+        let len = width
+            .checked_mul(height)
+            .expect("image dimensions are too large");
 
         Self {
             width: NonZeroU32::new(width).unwrap(),
             height: NonZeroU32::new(height).unwrap(),
-            data: vec![fill; (width * height) as usize],
+            data: vec![fill; len as usize],
             format: ImageFormat::default(),
             overlay: OverlayMode::default(),
             palette: None,
@@ -162,6 +180,8 @@ impl<P: Pixel> Image<P> {
     /// which will be shaped according to the width.
     ///
     /// # Panics
+    /// * `width` is zero.
+    /// * `pixels` is empty, or has more than `u32::MAX` pixels.
     /// * The length of the pixels is not a multiple of the width.
     ///
     /// # Example
@@ -180,18 +200,11 @@ impl<P: Pixel> Image<P> {
     pub fn from_pixels(width: u32, pixels: impl AsRef<[P]>) -> Self {
         assert_nonzero!(width);
         let pixels = pixels.as_ref();
-
-        assert_eq!(
-            pixels.len() % width as usize,
-            0,
-            "length of pixels must be a multiple of the image width",
-        );
+        let (width, height) = shape_pixels(width, pixels.len());
 
         Self {
-            width: NonZeroU32::new(width).unwrap(),
-            // SAFETY: We have already asserted the width being non-zero above with addition to
-            // the height being a multiple of the width, meaning that the height cannot be zero.
-            height: unsafe { NonZeroU32::new_unchecked(pixels.len() as u32 / width) },
+            width,
+            height,
             data: pixels.to_vec(),
             format: ImageFormat::default(),
             overlay: OverlayMode::default(),
@@ -203,6 +216,8 @@ impl<P: Pixel> Image<P> {
     /// pixels which will be shaped according to the width.
     ///
     /// # Panics
+    /// * `width` is zero.
+    /// * `pixels` is empty, or has more than `u32::MAX` pixels.
     /// * The length of the pixels is not a multiple of the width.
     /// * The palette is empty.
     ///
@@ -231,19 +246,13 @@ impl<P: Pixel> Image<P> {
         assert_nonzero!(width);
 
         let pixels = pixels.as_ref();
-        debug_assert_eq!(
-            pixels.len() % width as usize,
-            0,
-            "length of pixels must be a multiple of the image width",
-        );
+        let (width, height) = shape_pixels(width, pixels.len());
         let palette: Arc<[P::Color]> = palette.into().into();
         debug_assert!(!palette.is_empty(), "palette must not be empty");
 
         Self {
-            width: NonZeroU32::new(width).unwrap(),
-            // SAFETY: We have already asserted the width being non-zero above with addition to
-            // the height being a multiple of the width, meaning that the height cannot be zero.
-            height: unsafe { NonZeroU32::new_unchecked(pixels.len() as u32 / width) },
+            width,
+            height,
             data: pixels.iter().map(|&p| P::from_index(p)).collect(),
             format: ImageFormat::default(),
             overlay: OverlayMode::default(),
