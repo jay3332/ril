@@ -395,7 +395,7 @@ impl<'a> Decoder<'a> {
                 return self.decode_lossless(frame, scan, reader).map(Some);
             }
             Mode::Baseline if has_everything && !has_scan => {
-                return self.decode_baseline(frame, scan, reader).map(Some);
+                return decode_baseline(self, frame, scan, reader).map(Some);
             }
             _ => (),
         }
@@ -522,70 +522,6 @@ impl<'a> Decoder<'a> {
             }
         }
         Ok(reader.position)
-    }
-
-    fn decode_baseline(
-        &self,
-        frame: &mut Frame,
-        scan: &Scan,
-        mut reader: ScanReader<'_>,
-    ) -> DecodeResult<JpegImage> {
-        let mut writer = PixelWriter::new(self, frame);
-        let mut block = [0; 128];
-        let mut remaining = self.restart_interval;
-        let mut previous = [0; 4];
-        for y in 0..frame.group_rows {
-            // Looking all of this up for every group would take longer than decoding most of them
-            let mut parts = Vec::with_capacity(4);
-            for (index, component) in frame.components.iter_mut().enumerate() {
-                let order = scan.components.iter().position(|info| info.index == index);
-                let order = order.ok_or(NO_TABLE)?;
-                let info = &scan.components[order];
-                parts.push(Part {
-                    order,
-                    h: component.h,
-                    v: component.v,
-                    stride: component.stride(),
-                    factors: component.factors.as_deref().ok_or(NO_TABLE)?,
-                    dc: self.dc_tables[info.dc].as_deref().ok_or(NO_TABLE)?,
-                    ac: self.ac_tables[info.ac].as_deref().ok_or(NO_TABLE)?,
-                    pixels: &mut component.pixels[1],
-                });
-            }
-            parts.sort_by_key(|part| part.order);
-
-            for x in 0..frame.groups_per_row {
-                if self.restart_interval > 0 {
-                    if remaining == 0 {
-                        reader = reader.restart()?;
-                        previous = [0; 4];
-                        remaining = self.restart_interval;
-                    }
-                    remaining -= 1;
-                }
-                for (part, previous) in parts.iter_mut().zip(&mut previous) {
-                    for block_y in 0..part.v {
-                        for block_x in 0..part.h {
-                            let last = read_block(
-                                &mut reader,
-                                part.dc,
-                                part.ac,
-                                part.factors,
-                                previous,
-                                &mut block,
-                            )?;
-                            let start = block_y * 8 * part.stride + (x * part.h + block_x) * 8;
-                            write_block(&mut block, last, part.pixels, start, part.stride);
-                        }
-                    }
-                }
-            }
-            if reader.is_exhausted() {
-                return Err(END);
-            }
-            writer.write(frame, y);
-        }
-        Ok(writer.finish(frame))
     }
 
     /// Turns stored coefficients into an image.
@@ -764,6 +700,74 @@ fn read_scan(segment: &[u8], frame: &Frame) -> DecodeResult<Scan> {
         high,
         low,
     })
+}
+
+multiversion! {
+/// Decodes a scan that contains the entire image.
+    fn decode_baseline(
+    decoder: &Decoder<'_>,
+        frame: &mut Frame,
+        scan: &Scan,
+        reader: ScanReader<'_>,
+    ) -> DecodeResult<JpegImage> {
+        let mut reader = reader;
+        let mut writer = PixelWriter::new(decoder, frame);
+        let mut block = [0; 128];
+        let mut remaining = decoder.restart_interval;
+        let mut previous = [0; 4];
+        for y in 0..frame.group_rows {
+            // Looking all of this up for every group would take longer than decoding most of them
+            let mut parts = Vec::with_capacity(4);
+            for (index, component) in frame.components.iter_mut().enumerate() {
+                let order = scan.components.iter().position(|info| info.index == index);
+                let order = order.ok_or(NO_TABLE)?;
+                let info = &scan.components[order];
+                parts.push(Part {
+                    order,
+                    h: component.h,
+                    v: component.v,
+                    stride: component.stride(),
+                    factors: component.factors.as_deref().ok_or(NO_TABLE)?,
+                    dc: decoder.dc_tables[info.dc].as_deref().ok_or(NO_TABLE)?,
+                    ac: decoder.ac_tables[info.ac].as_deref().ok_or(NO_TABLE)?,
+                    pixels: &mut component.pixels[1],
+                });
+            }
+            parts.sort_by_key(|part| part.order);
+
+            for x in 0..frame.groups_per_row {
+                if decoder.restart_interval > 0 {
+                    if remaining == 0 {
+                        reader = reader.restart()?;
+                        previous = [0; 4];
+                        remaining = decoder.restart_interval;
+                    }
+                    remaining -= 1;
+                }
+                for (part, previous) in parts.iter_mut().zip(&mut previous) {
+                    for block_y in 0..part.v {
+                        for block_x in 0..part.h {
+                            let last = read_block(
+                                &mut reader,
+                                part.dc,
+                                part.ac,
+                                part.factors,
+                                previous,
+                                &mut block,
+                            )?;
+                            let start = block_y * 8 * part.stride + (x * part.h + block_x) * 8;
+                            write_block(&mut block, last, part.pixels, start, part.stride);
+                        }
+                    }
+                }
+            }
+            if reader.is_exhausted() {
+                return Err(END);
+            }
+            writer.write(frame, y);
+        }
+        Ok(writer.finish(frame))
+    }
 }
 
 /// Reads how different the first coefficient is from the one of the previous block.
