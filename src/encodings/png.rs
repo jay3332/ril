@@ -99,6 +99,19 @@ pub struct PngEncoder<P: Pixel, W: Write> {
     _marker: PhantomData<P>,
 }
 
+/// Packs single-bit pixels into bytes. Rows always start at a new byte.
+fn pack_bits<P: Pixel>(image: &Image<P>) -> Vec<u8> {
+    image
+        .rows()
+        .flat_map(|row| row.chunks(8))
+        .map(|chunk| {
+            chunk.iter().enumerate().fold(0, |byte, (i, pixel)| {
+                byte | (u8::from(pixel.as_bytes().as_ref()[0] > 127) << (7 - i))
+            })
+        })
+        .collect()
+}
+
 /// Expands samples that are smaller than a byte so that every sample takes up a byte.
 fn unpack_samples<'a>(buffer: &'a [u8], output: &png::OutputInfo) -> Cow<'a, [u8]> {
     let depth = output.bit_depth as usize;
@@ -177,12 +190,12 @@ impl<P: Pixel, W: Write> Encoder<P, W> for PngEncoder<P, W> {
             self.writer
                 .set_frame_dimension(frame.image().width(), frame.image().height())?;
         }
-        let data = frame
-            .image()
-            .data
-            .iter()
-            .flat_map(P::as_bytes)
-            .collect::<Vec<_>>();
+        let image = frame.image();
+        let data = if P::BIT_DEPTH == 1 {
+            pack_bits(image)
+        } else {
+            image.data.iter().flat_map(P::as_bytes).collect::<Vec<_>>()
+        };
 
         if let Some(delay) = frame.delay() {
             self.writer
