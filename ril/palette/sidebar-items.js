@@ -1,0 +1,1 @@
+window.SIDEBAR_ITEMS = {"constant":["MAX_PALETTE_LEN"],"enum":["PaletteResolver"],"struct":["PaletteMap","Resolved"]};

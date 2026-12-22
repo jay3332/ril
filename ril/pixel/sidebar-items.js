@@ -1,1 +1,1 @@
-window.SIDEBAR_ITEMS = {"enum":["Dynamic","DynamicSubpixel"],"struct":["BitPixel","Luma","NoOp","NoOpSubpixel","PalettedRgb","PalettedRgba","Rgb","Rgba"],"trait":["Alpha","MaybeSealed","Paletted","Pixel","TrueColor"]};
+window.SIDEBAR_ITEMS = {"enum":["Dynamic","DynamicSubpixel"],"struct":["BitPixel","Luma","NoOp","NoOpSubpixel","Paletted8","Rgb","Rgba"],"trait":["Alpha","Channels","MaybeSealed","Paletted","Pixel","TrueColor"]};

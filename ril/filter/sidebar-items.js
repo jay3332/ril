@@ -1,1 +1,1 @@
-window.SIDEBAR_ITEMS = {"struct":["Convolution","DynamicConvolution","Identity","Mask"],"trait":["Filter"]};
+window.SIDEBAR_ITEMS = {"struct":["BoxBlur","Convolution","DynamicKernel","GaussianBlur","Identity","Mask","Median","Sobel","StaticKernel","UnsharpMask"],"trait":["Filter","Kernel"]};
