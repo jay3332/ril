@@ -350,3 +350,17 @@ fn test_convert_to_paletted_with_many_colors() {
     assert_eq!(paletted.palette().unwrap(), palette);
     assert!(paletted.data().iter().map(|p| p.index()).eq(indices));
 }
+
+#[test]
+fn test_quantize_is_lossless_with_few_unique_colors() -> ril::Result<()> {
+    // Only 4 colors, but neighboring pixels are always different
+    let image = Image::from_fn(64, 64, |x, y| Rgb::new((x % 2) as u8, (y % 2) as u8, 7));
+    let (palette, indices) = ril::quantize::Quantizer::new().quantize(image.data())?;
+
+    assert_eq!(palette.len(), 4);
+    assert!(indices
+        .iter()
+        .zip(image.data())
+        .all(|(&index, color)| palette[index as usize] == *color));
+    Ok(())
+}
