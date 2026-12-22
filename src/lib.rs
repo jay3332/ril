@@ -23,21 +23,21 @@
 //! You can also run `cargo add ril --features=all`.
 //!
 //! ## Cargo Features
-//! RIL currently depends on a few dependencies for certain features - especially for various image encodings.
-//! By default RIL comes with no encoding dependencies, but with the `text`, `resize`, `quantize`, and `gradient` features,
+//! RIL depends on a few other crates for certain features. All image encodings are implemented by RIL itself.
+//! By default RIL comes without any image encodings, but with the `text`, `resize`, `quantize`, and `gradient` features,
 //! which are described below.
 //!
 //! You can use the `all` feature to enable all features, including encoding features. This enables the widest range of
-//! image format support, but adds a lot of dependencies you may not need.
+//! image format support, but adds dependencies you may not need.
 //!
-//! For every image encoding that requires a dependency, a corresponding feature can be enabled for it:
+//! There is a feature for each image encoding, none of which have any dependencies:
 //!
-//! | Encoding      | Feature | Dependencies                   | Default? |
-//! |---------------|---------|--------------------------------|----------|
-//! | PNG and APNG  | `png`   | `png`                          | no       |
-//! | JPEG          | `jpeg`  | `jpeg-decoder`, `jpeg-encoder` | no       |
-//! | GIF           | `gif`   | `gif`                          | no       |
-//! | WebP          | `webp`  | `libwebp-sys2`                 | no       |
+//! | Encoding      | Feature | Default? |
+//! |---------------|---------|----------|
+//! | PNG and APNG  | `png`   | no       |
+//! | JPEG          | `jpeg`  | no       |
+//! | GIF           | `gif`   | no       |
+//! | WebP          | `webp`  | no       |
 //!
 //! Other features:
 //!
@@ -45,17 +45,15 @@
 //! |-----------------------------------------------------------|------------|---------------------|----------|
 //! | Font/Text Rendering                                       | `text`     | `fontdue`           | yes      |
 //! | Image Resizing                                            | `resize`   | `fast_image_resize` | yes      |
-//! | Color Quantization (using NeuQuant)                       | `quantize` | `color_quant`       | yes      |
+//! | Color Quantization                                        | `quantize` |                     | yes      |
 //! | Gradients                                                 | `gradient` | `colorgrad`         | yes      |
 //! | Enable all features,<br/> including all encoding features | `all`      |                     | no       |
 //!
-//! ### WebP Support limitations
-//! WebP support uses `libwebp`, which is a native library. This means that if you try to use the
-//! `webp` feature when compiling to a WebAssembly target, it might fail. We plan on making a
-//! pure-Rust port of `libwebp` in the future.
-//!
-//! For ease of use, the `all-pure` feature is provided, which is the equivalent of `all` minus the
-//! `webp` feature.
+//! ### WebAssembly support
+//! All features are written in pure Rust, and work on WebAssembly targets such as `wasm32-unknown-unknown` and
+//! `wasm32-wasip1`. There is no file system on the former, so use methods such as
+//! [`from_bytes`][Image::from_bytes] and [`encode`][Image::encode] instead of [`open`][Image::open] and
+//! [`save`][Image::save].
 //!
 //! # Getting Started
 //! Import the prelude which brings commonly used types and crucial traits into scope:

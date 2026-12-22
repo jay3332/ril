@@ -89,18 +89,6 @@ Or, you can run `cargo add ril --features=all`.
 The above enables all features. See [Cargo Features](#cargo-features) for more information on how you can
 tune these features to reduce dependencies.
 
-### Linking errors on Windows
-If you get errors regarding `link.exe` on Windows, this is because `libwebp` has problems linking with Windows for now.
-
-This will be resolved when WebP encoders/decoders are rewritten in pure Rust. For now, you can use switch out the
-`all` feature with `all-pure`:
-
-```toml
-ril = { version = "0", features = ["all-pure"] }
-```
-
-This will hopefully resolve the linking errors, at the cost of not having WebP support.
-
 ## Benchmarks
 
 ### Decode GIF + Invert each frame + Encode GIF (600x600, 77 frames)
@@ -121,22 +109,41 @@ Performed locally (10-cores) ([Source](https://github.com/jay3332/ril/blob/main/
 | ril                                           | 1.3841 ms                                             |
 | image-rs 0.25 + imageproc 0.27                | 3.3251 ms                                             |
 
+### Decode and encode images (photo, 640x480)
+Performed on a shared x86-64 server with AVX2, alternating between both libraries after each run
+([Source of a similar benchmark](https://github.com/jay3332/ril/blob/main/benches/codec_comparison.rs))
+
+| Benchmark (median, lower is better) | ril      | image-rs 0.25 | Speedup |
+|-------------------------------------|----------|---------------|---------|
+| Decode PNG                          | 2.89 ms  | 3.22 ms       | 1.1x    |
+| Encode PNG                          | 2.95 ms  | 3.66 ms       | 1.2x    |
+| Decode JPEG                         | 1.46 ms  | 1.55 ms       | 1.1x    |
+| Encode JPEG                         | 2.48 ms  | 10.34 ms      | 4.2x    |
+| Decode GIF                          | 0.86 ms  | 2.65 ms       | 3.1x    |
+| Encode GIF                          | 21.79 ms | 391.92 ms     | 18.0x   |
+| Decode WebP (lossy)                 | 3.38 ms  | 7.52 ms       | 2.2x    |
+| Encode WebP (lossy)                 | 17.33 ms | not supported |         |
+| Decode WebP (lossless)              | 3.36 ms  | 6.45 ms       | 1.9x    |
+| Encode WebP (lossless, quality 0)   | 3.37 ms  | 4.50 ms       | 1.3x    |
+
+PNGs of images with many repetitions, such as ones that mostly consist of text, can take about 30% longer to encode
+than with image-rs, but end up a lot smaller.
+
 ## Cargo Features
-RIL currently depends on a few dependencies for certain features - especially for various image encodings.
-By default RIL comes with no encoding dependencies but with the `text` and `resize` dependencies, which give you text
-and resizing capabilities respectively.
+RIL depends on a few other crates for certain features. All image encodings are implemented by RIL itself.
+By default RIL comes without any image encodings, but with the `text`, `resize`, `quantize`, and `gradient` features.
 
 You can use the `all` feature to enable all features, including encoding features. This enables the widest range of
-image format support, but adds a lot of dependencies you may not need.
+image format support, but adds dependencies you may not need.
 
-For every image encoding that requires a dependency, a corresponding feature can be enabled for it:
+There is a feature for each image encoding, none of which have any dependencies:
 
-| Encoding     | Feature | Dependencies                   | Default? |
-|--------------|---------|--------------------------------|----------|
-| PNG and APNG | `png`   | `png`                          | no       |
-| JPEG         | `jpeg`  | `jpeg-decoder`, `jpeg-encoder` | no       |
-| GIF          | `gif`   | `gif`                          | no       |
-| WebP         | `webp`  | `libwebp-sys2`                 | no       |
+| Encoding     | Feature | Default? |
+|--------------|---------|----------|
+| PNG and APNG | `png`   | no       |
+| JPEG         | `jpeg`  | no       |
+| GIF          | `gif`   | no       |
+| WebP         | `webp`  | no       |
 
 Other features:
 
@@ -144,15 +151,14 @@ Other features:
 |----------------------------------------------------------------------------------------|--------------|---------------------|----------|
 | Font/Text Rendering                                                                    | `text`       | `fontdue`           | yes      |
 | Image Resizing                                                                         | `resize`     | `fast_image_resize` | yes      |
-| Color Quantization (using NeuQuant)                                                    | `quantize`   | `color_quant`       | yes      |
+| Color Quantization                                                                     | `quantize`   |                     | yes      |
 | Gradients                                                                              | `gradient`   | `colorgrad`         | yes      |
-| Enable all features,<br/> including all encoding features (excludes `nightly` feature) | `all`        |                     | no       |
+| Enable all features,<br/> including all encoding features                              | `all`        |                     | no       |
 
-### WebP Support limitations
-WebP support uses `libwebp`, which is a native library. This means that if you try to use the `webp` feature
-when compiling to a WebAssembly target, it might fail. We plan on making a pure-Rust port of `libwebp` in the future.
-
-For ease of use, the `all-pure` feature is provided, which is the equivalent of `all` minus the `webp` feature.
+### WebAssembly support
+All features are written in pure Rust, and work on WebAssembly targets such as `wasm32-unknown-unknown` and
+`wasm32-wasip1`. There is no file system on the former, so use methods such as `Image::from_bytes` and `Image::encode`
+instead of `Image::open` and `Image::save`.
 
 ## Examples
 
