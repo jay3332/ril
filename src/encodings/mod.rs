@@ -64,6 +64,19 @@ impl ColorType {
         matches!(self, Self::PaletteRgb | Self::PaletteRgba)
     }
 
+    /// Returns the paletted color type that indexes into a palette of this color type.
+    ///
+    /// # Panics
+    /// * This color type cannot be used as a palette color.
+    #[must_use]
+    pub const fn paletted(&self) -> Self {
+        match self {
+            Self::Luma | Self::Rgb => Self::PaletteRgb,
+            Self::LumaA | Self::Rgba => Self::PaletteRgba,
+            _ => panic!("this color type cannot be used as a palette color"),
+        }
+    }
+
     #[must_use]
     pub const fn is_dynamic(&self) -> bool {
         matches!(self, Self::Dynamic)

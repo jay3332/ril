@@ -29,8 +29,9 @@ impl Default for DisposalMethod {
 /// about the frame.
 ///
 /// # Support for paletted images
-/// Frames representing paletted images are currently unsupported. See documentation of
-/// [`ImageSequence`] for more information.
+/// Frames may hold paletted images. Each frame carries its own palette, and cloning a frame shares
+/// that palette rather than copying it, so a long animation with one global color table stores one
+/// palette rather than one per frame.
 ///
 /// # See Also
 /// * [`ImageSequence`] for more information about image sequences.
@@ -385,7 +386,7 @@ impl<P: Pixel> ImageSequence<P> {
     ///
     /// # Panics
     /// * No encoder implementation for the given encoding format.
-    pub fn encode(&self, encoding: ImageFormat, dest: &mut impl Write) -> Result<()> {
+    pub fn encode(&self, encoding: ImageFormat, dest: impl Write) -> Result<()> {
         encoding.run_sequence_encoder(self, dest)
     }
 

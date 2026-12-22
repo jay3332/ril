@@ -271,6 +271,7 @@ mod format;
 #[cfg(feature = "gradient")]
 pub mod gradient;
 mod image;
+pub mod palette;
 pub mod pixel;
 pub mod quantize;
 #[cfg(feature = "resize")]
@@ -305,9 +306,10 @@ inline_doc! {
     pub use fill::{Fill, IntoFill};
     pub use filter::{Convolution, DynamicConvolution};
     pub use format::ImageFormat;
+    pub use palette::{PaletteMap, PaletteResolver, Resolved};
     pub use pixel::{
-        Alpha, BitPixel, Dynamic, DynamicSubpixel, Paletted, PalettedRgb, PalettedRgba, Pixel, Rgb,
-        Rgba, TrueColor, Luma,
+        Alpha, BitPixel, Dynamic, DynamicSubpixel, Luma, Paletted, Paletted8, Pixel, Rgb, Rgba,
+        TrueColor,
     };
     pub use quantize::Quantizer;
     #[cfg(feature = "resize")]
@@ -337,9 +339,9 @@ pub mod prelude {
         Alpha, Banded, BitPixel, Border, BorderPosition, ColorType, Convolution, Decoder,
         DisposalMethod, Draw, Dynamic, DynamicConvolution, DynamicSubpixel, Ellipse, Encoder,
         EncoderMetadata, Fill, Frame, FrameIterator, FromVector, Image, ImageFormat, ImageSequence,
-        IntoFill, IntoVector, Line, LoopCount, Luma, OverlayMode, Paletted, PalettedRgb,
-        PalettedRgba, Paste, Pixel, Polygon, Rectangle, Rgb, Rgba, SingleFrameIterator, TrueColor,
-        Vector,
+        IntoFill, IntoVector, Line, LoopCount, Luma, OverlayMode, PaletteMap, PaletteResolver,
+        Paletted, Paletted8, Paste, Pixel, Polygon, Rectangle, Resolved, Rgb, Rgba,
+        SingleFrameIterator, TrueColor, Vector,
     };
 
     #[cfg(feature = "resize")]

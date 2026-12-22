@@ -3,18 +3,33 @@
 use crate::{
     encodings::ColorType,
     image::OverlayMode,
+    palette::Resolved,
     Error::{DecodingError, InvalidHexCode, InvalidPaletteIndex, UnsupportedColorType},
-    FromVector, IntoVector, Result, Vector,
+    FromVector, Image, IntoVector, Result, Vector,
 };
 use std::{
     borrow::Cow,
     fmt::{self, Debug, Formatter},
     hash::Hash,
+    marker::PhantomData,
     ops::Not,
 };
 
+/// Body of [`Pixel::map_colors_in_place`] for pixel types that are their own color, i.e. every
+/// pixel type that is not paletted.
+macro_rules! map_colors_per_pixel {
+    () => {
+        fn map_colors_in_place(
+            image: &mut Image<Self>,
+            mut f: impl FnMut(Self::Color) -> Self::Color,
+        ) {
+            image.data.iter_mut().for_each(|pixel| *pixel = f(*pixel));
+        }
+    };
+}
+
 mod sealed {
-    use super::{BitPixel, Dynamic, Luma, NoOp, PalettedRgb, PalettedRgba, Rgb, Rgba};
+    use super::{BitPixel, Dynamic, Luma, NoOp, Paletted8, Rgb, Rgba, TrueColor};
     pub trait Sealed {}
 
     macro_rules! sealed {
@@ -31,7 +46,9 @@ mod sealed {
         const SEALED: bool = true;
     }
 
-    sealed!(NoOp BitPixel Luma Rgb Rgba Dynamic PalettedRgb<'_> PalettedRgba<'_>);
+    sealed!(NoOp BitPixel Luma Rgb Rgba Dynamic);
+
+    impl<C: TrueColor> Sealed for Paletted8<C> {}
 }
 
 pub use sealed::MaybeSealed;
@@ -39,9 +56,12 @@ pub use sealed::MaybeSealed;
 /// Represents any type of pixel in an image.
 ///
 /// Generally speaking, the values enclosed inside each pixel are designed to be immutable.
-pub trait Pixel:
-    Copy + Clone + Debug + Default + PartialEq + Eq + Hash + Not<Output = Self> + MaybeSealed
-{
+///
+/// # Note
+/// This does not require [`Not`], because a paletted pixel is a bare index and inverting an index
+/// is meaningless. Inverting an image is instead expressed over [`Pixel::Color`], which is the
+/// pixel's own type for true-color pixels and the palette's color type for paletted ones.
+pub trait Pixel: Copy + Clone + Debug + Default + PartialEq + Eq + Hash + MaybeSealed {
     /// The color type of the pixel.
     const COLOR_TYPE: ColorType;
 
@@ -84,6 +104,22 @@ pub trait Pixel:
     where
         F: Fn(Self::Subpixel) -> Self::Subpixel,
         A: Fn(Self::Subpixel) -> Self::Subpixel;
+
+    /// Applies a color transformation across an entire image in place.
+    ///
+    /// This exists so that pure per-pixel color functions — inverting, brightening, hue rotation —
+    /// can be expressed once and still do the right thing for every storage layout. True-color
+    /// pixel types apply `f` to each pixel. Paletted pixel types apply it to each entry of the
+    /// image's palette instead and leave the index buffer untouched, which is `O(palette)` rather
+    /// than `O(width * height)` and avoids having to resolve colors back to indices at all.
+    ///
+    /// Prefer the operations built on top of this ([`Image::invert`], [`Image::brighten`],
+    /// [`Image::hue_rotate`]) over calling it directly.
+    ///
+    /// [`Image::invert`]: crate::Image::invert
+    /// [`Image::brighten`]: crate::Image::brighten
+    /// [`Image::hue_rotate`]: crate::Image::hue_rotate
+    fn map_colors_in_place(image: &mut Image<Self>, f: impl FnMut(Self::Color) -> Self::Color);
 
     /// Creates this pixel from the given color type, bit depth, and data. This may require a lossy
     /// conversion.
@@ -253,6 +289,8 @@ impl Pixel for NoOp {
         Self
     }
 
+    map_colors_per_pixel!();
+
     fn from_bytes(_bytes: &[u8]) -> Self {
         Self
     }
@@ -390,6 +428,8 @@ impl Pixel for BitPixel {
     {
         Self(f(self.0))
     }
+
+    map_colors_per_pixel!();
 
     fn from_raw_parts_paletted<P: Pixel>(
         color_type: ColorType,
@@ -556,6 +596,8 @@ impl Pixel for Luma {
         Self(f(self.0))
     }
 
+    map_colors_per_pixel!();
+
     fn from_raw_parts_paletted<P: Pixel>(
         color_type: ColorType,
         bit_depth: u8,
@@ -676,6 +718,8 @@ impl Pixel for Rgb {
             b: f(self.b),
         }
     }
+
+    map_colors_per_pixel!();
 
     fn from_raw_parts_paletted<P: Pixel>(
         color_type: ColorType,
@@ -896,6 +940,8 @@ impl Pixel for Rgba {
             a: a(self.a),
         }
     }
+
+    map_colors_per_pixel!();
 
     fn from_raw_parts_paletted<P: Pixel>(
         color_type: ColorType,
@@ -1361,6 +1407,8 @@ impl Pixel for Dynamic {
         }
     }
 
+    map_colors_per_pixel!();
+
     fn from_raw_parts_paletted<P: Pixel>(
         color_type: ColorType,
         bit_depth: u8,
@@ -1644,65 +1692,38 @@ impl<P: Pixel + Copy + From<Rgb> + From<Rgba> + Into<Rgb> + Into<Rgba>> TrueColo
 }
 
 #[allow(dead_code)]
-pub(crate) unsafe fn assume_pixel_from_palette<'p, P, Index: Into<usize>>(
-    palette: &'p [P::Color],
+pub(crate) fn assume_pixel_from_palette<P, Index: Into<usize>>(
+    palette: &[P::Color],
     index: Index,
 ) -> Result<P>
 where
-    P: 'p + Pixel,
+    P: Pixel,
 {
-    macro_rules! unsafe_cast {
-        ($t:ty => $out:ty) => {{
-            let length = palette.len();
-            let ptr = palette.as_ptr().cast::<$t>();
-            // SAFETY: upheld by the caller
-            let palette = std::slice::from_raw_parts(ptr, length);
-
-            // SAFETY: mostly upheld by the caller, but transmute_copy can be used since all Pixels
-            // implement Copy.
-            Ok(std::mem::transmute_copy(&<$out>::from_palette(
-                palette,
-                index.into() as u8,
-            )))
-        }};
-    }
-
-    match P::COLOR_TYPE {
-        ColorType::PaletteRgb => unsafe_cast!(Rgb => PalettedRgb),
-        ColorType::PaletteRgba => unsafe_cast!(Rgba => PalettedRgba),
-        _ => P::from_arbitrary_palette(palette, index.into()),
+    let index = index.into();
+    if P::COLOR_TYPE.is_paletted() {
+        Ok(P::from_bytes(&[index as u8]))
+    } else {
+        P::from_arbitrary_palette(palette, index)
     }
 }
 
-/// A trait representing a paletted pixel. [`Pixel::Subpixel`] is the type of the palette index.
+/// A trait representing a paletted pixel, i.e. a pixel that is nothing more than an index into
+/// its image's palette. [`Pixel::Subpixel`] is the type of the palette index.
 ///
-/// The generic lifetime parameter `'p` represents the lifetime of a palette the type will hold a
-/// reference to.
-pub trait Paletted<'p>: Pixel
-where
-    Self: 'p,
-{
-    /// Creates this pixel from the given palette and index. For unpaletted pixels, use
-    /// [`Pixel::from_arbitrary_palette`] instead.
-    ///
-    /// # Errors
-    /// * The pixel index is invalid/out of bounds.
-    /// * If the color type is not supported by the pixel type.
-    /// * An error occurs when trying to convert the data to the pixel type.
-    fn from_palette(palette: &'p [Self::Color], index: Self::Subpixel) -> Self;
-
-    /// Returns the palette lookup as a slice.
-    fn palette(&self) -> &'p [Self::Color];
+/// The palette itself belongs to the [`Image`], not to the pixel. See [`Paletted8`].
+pub trait Paletted: Pixel {
+    /// Creates this pixel from the given index.
+    fn from_index(index: Self::Subpixel) -> Self;
 
     /// Returns the index in the palette this pixel is of.
     fn palette_index(&self) -> Self::Subpixel;
 
-    /// Resolves the color of the pixel. Because invalid palette values are supposed to be
-    /// propagated prior to calling this, this will panic
-    // TODO: this could potentially just use an index to avoid the expect
-    fn color(&self) -> Self::Color {
-        *self
-            .palette()
+    /// Resolves the color of the pixel by looking it up in the given palette.
+    ///
+    /// # Panics
+    /// * The palette index is invalid/out of bounds.
+    fn color(&self, palette: &[Self::Color]) -> Self::Color {
+        *palette
             .get(self.palette_index().into())
             .expect("invalid palette index")
     }
@@ -1715,167 +1736,156 @@ where
     ///
     /// # Safety
     /// * The palette index must be valid.
-    unsafe fn color_unchecked(&self) -> Self::Color {
-        *self.palette().get_unchecked(self.palette_index().into())
+    unsafe fn color_unchecked(&self, palette: &[Self::Color]) -> Self::Color {
+        *palette.get_unchecked(self.palette_index().into())
     }
 }
 
-macro_rules! impl_palette_default {
-    ($($t:ty),+) => {
-        $(
-            impl Default for $t {
-                fn default() -> Self {
-                    panic!("cannot use default for paletted pixel");
-                }
-            }
-        )+
+/// A pixel holding an 8-bit index into a palette of `C` colors.
+///
+/// This is exactly one byte wide and carries no lifetime: the palette lives on the [`Image`], not
+/// on the pixel, so a paletted image costs 1 byte per pixel plus one shared palette rather than a
+/// palette reference per pixel. That also makes this type [`Copy`], [`Default`], and freely
+/// constructible from raw bytes.
+///
+/// Because a bare index means nothing on its own, resolving a color needs both halves. Use the
+/// methods on [`Image<Paletted8<C>>`][Image] — [`color_at`], [`resolved_pixels`], [`palette`] — or
+/// the [`Paletted`] trait if you already hold the palette.
+///
+/// [`color_at`]: Image::color_at
+/// [`resolved_pixels`]: Image::resolved_pixels
+/// [`palette`]: Image::palette
+///
+/// # Example
+/// ```
+/// # use ril::prelude::*;
+/// # fn main() -> ril::Result<()> {
+/// let image = Image::<Paletted8<Rgb>>::from_paletted_pixels(
+///     2,
+///     vec![Rgb::white(), Rgb::black()],
+///     &[0, 1, 1, 0],
+/// );
+///
+/// assert_eq!(std::mem::size_of::<Paletted8<Rgb>>(), 1);
+/// assert_eq!(image.color_at(1, 1), Rgb::white());
+/// # Ok(())
+/// # }
+/// ```
+#[derive(Copy, Clone, Default, PartialEq, Eq, Hash)]
+#[repr(transparent)]
+pub struct Paletted8<C: TrueColor>(pub u8, PhantomData<C>);
+
+impl<C: TrueColor> Paletted8<C> {
+    /// Creates a new paletted pixel pointing at the given palette index.
+    #[must_use]
+    pub const fn new(index: u8) -> Self {
+        Self(index, PhantomData)
+    }
+
+    /// Returns the palette index this pixel holds.
+    #[must_use]
+    pub const fn index(self) -> u8 {
+        self.0
+    }
+
+    /// Pairs this index with a palette, producing a short-lived [`Resolved`] view that can resolve
+    /// the actual color.
+    #[must_use]
+    pub const fn resolve(self, palette: &[C]) -> Resolved<'_, C> {
+        Resolved::new(self.0, palette)
     }
 }
 
-macro_rules! try_palette {
-    ($self:ident, $action:literal, $filter:expr) => {{
-        Self {
-            index: $self.palette().iter().position($filter).unwrap_or_else(|| {
-                panic!(
-                    "could not find a color in the palette with the same value once {}, \
-                     try converting this pixel or image to a true color format first. paletted \
-                     pixels can only transform to other colors in the same palette.",
-                    $action,
-                )
-            }) as u8,
-            palette: $self.palette,
-        }
+impl<C: TrueColor> Debug for Paletted8<C> {
+    fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
+        f.debug_tuple("Paletted8").field(&self.0).finish()
+    }
+}
+
+/// Panics with a message pointing at the palette-aware alternative, for [`Pixel`] methods that
+/// cannot be answered by an index alone.
+macro_rules! palette_unsupported {
+    ($action:literal, $alternative:literal) => {{
+        panic!(concat!(
+            "cannot ",
+            $action,
+            " a paletted pixel: an index has no color context. ",
+            "Use ",
+            $alternative,
+            " instead.",
+        ),)
     }};
 }
 
-macro_rules! panic_unpaletted {
-    () => {{
-        panic!(
-            "currently, pixels are resolved independent from other pixels, meaning that RIL \
-                cannot quantize non-paletted pixels into a palette, since it must be aware of all \
-                other pixels in the image. Consider manually quantizing the image, or using a \
-                non-paletted pixel format, such as RGBA, instead - RIL can automatically flatten \
-                paletted images into true color images, but not the opposite.",
+impl<C: TrueColor> Pixel for Paletted8<C> {
+    const COLOR_TYPE: ColorType = C::COLOR_TYPE.paletted();
+    const BIT_DEPTH: u8 = 8;
+
+    type Subpixel = u8;
+    type Color = C;
+    type Data = [u8; 1];
+
+    fn map_subpixels<F, A>(self, _f: F, _a: A) -> Self
+    where
+        F: Fn(Self::Subpixel) -> Self::Subpixel,
+        A: Fn(Self::Subpixel) -> Self::Subpixel,
+    {
+        palette_unsupported!(
+            "map the subpixels of",
+            "`Image::map_colors` or `Image::palette_mut`"
         )
-    }};
-}
+    }
 
-macro_rules! impl_palette_cast {
-    ($t:ty: $($f:ty)+) => {
-        $(
-            impl From<$t> for $f {
-                fn from(pixel: $t) -> Self {
-                    pixel.color().into()
-                }
-            }
-        )+
-    };
-}
-
-// Suffixed with an 8 to indicate that it's an 8-bit palette
-macro_rules! impl_palette8 {
-    ($name:ident: $color_type:ident $cast:ident $tgt:ty) => {
-        #[derive(Copy, Clone, PartialEq, Eq, Hash)]
-        #[doc = concat!(
-            "Represents a paletted pixel, holding an index to a palette of ",
-            stringify!($tgt),
-            " colors represented as a `&'p [",
-            stringify!($tgt),
-            "]`, where `'p` is the lifetime of the palette.",
-        )]
-        pub struct $name<'p> {
-            pub index: u8,
-            palette: &'p [$tgt],
+    /// Applies `f` to the image's palette rather than to its pixels.
+    ///
+    /// This is `O(palette)` instead of `O(width * height)`: a 4K image with a 256-color palette
+    /// takes 256 operations rather than 8.3 million, and the index buffer is never touched.
+    fn map_colors_in_place(image: &mut Image<Self>, mut f: impl FnMut(C) -> C) {
+        if let Some(palette) = image.palette_mut() {
+            palette.iter_mut().for_each(|color| *color = f(*color));
         }
+    }
 
-        impl fmt::Debug for $name<'_> {
-            fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
-                f.debug_struct(stringify!($name))
-                    .field("index", &self.index)
-                    .finish()
-            }
-        }
+    fn from_raw_parts_paletted<P: Pixel>(
+        _color_type: ColorType,
+        _bit_depth: u8,
+        data: &[u8],
+        _palette: Option<&[P]>,
+    ) -> Result<Self> {
+        Ok(Self::new(data[0]))
+    }
 
-        impl_palette_default!($name<'_>);
+    fn from_bytes(bytes: &[u8]) -> Self {
+        Self::new(bytes[0])
+    }
 
-        impl Pixel for $name<'_> {
-            const COLOR_TYPE: ColorType = ColorType::$color_type;
-            const BIT_DEPTH: u8 = 8;
+    fn as_bytes(&self) -> Self::Data {
+        [self.0]
+    }
 
-            type Subpixel = u8;
-            type Color = $tgt;
-            type Data = [u8; 1];
+    fn merge_with_alpha(self, _other: Self, _alpha: u8) -> Self {
+        palette_unsupported!("merge", "`Image::edit_colors` with a `PaletteResolver`")
+    }
 
-            fn map_subpixels<F, A>(self, f: F, a: A) -> Self
-            where
-                F: Fn(Self::Subpixel) -> Self::Subpixel,
-                A: Fn(Self::Subpixel) -> Self::Subpixel,
-            {
-                let target = &self.color().map_subpixels(f, a);
+    fn from_dynamic(_dynamic: Dynamic) -> Self {
+        palette_unsupported!("build", "`Image::quantize`")
+    }
 
-                try_palette!(self, "mapped", |color| color == target)
-            }
+    fn as_rgb(&self) -> Rgb {
+        palette_unsupported!("convert to RGB from", "`Image::color_at`")
+    }
 
-            fn from_raw_parts_paletted<P: Pixel>(
-                _color_type: ColorType,
-                _bit_depth: u8,
-                _data: &[u8],
-                _palette: Option<&[P]>,
-            ) -> Result<Self> {
-                panic_unpaletted!()
-            }
-
-            fn from_bytes(_bytes: &[u8]) -> Self {
-                panic!("cannot initialize a paletted pixel without being aware of its palette")
-            }
-
-            fn as_bytes(&self) -> Self::Data {
-                [self.index]
-            }
-
-            fn merge_with_alpha(self, other: Self, alpha: u8) -> Self {
-                let target = &self.color().merge_with_alpha(other.color(), alpha);
-
-                try_palette!(self, "merged", |color| color == target)
-            }
-
-            fn from_dynamic(_dynamic: Dynamic) -> Self {
-                todo!("implement dynamic palettes")
-            }
-
-            force_into_impl!();
-        }
-
-        impl<'p> Paletted<'p> for $name<'p> {
-            fn from_palette(palette: &'p [Self::Color], index: Self::Subpixel) -> Self {
-                Self {
-                    index: usize::from(index) as u8,
-                    palette,
-                }
-            }
-
-            fn palette(&self) -> &'p [Self::Color] {
-                self.palette
-            }
-
-            fn palette_index(&self) -> u8 {
-                self.index
-            }
-        }
-
-        impl<'p> Not for $name<'p> {
-            type Output = Self;
-
-            fn not(self) -> Self::Output {
-                let target = &!self.color();
-
-                try_palette!(self, "inverted", |color| color == target)
-            }
-        }
-
-        impl_palette_cast!($name<'_>: Rgb Rgba Luma BitPixel Dynamic);
+    fn as_rgba(&self) -> Rgba {
+        palette_unsupported!("convert to RGBA from", "`Image::color_at`")
     }
 }
 
-impl_palette8!(PalettedRgb: PaletteRgb into_rgb Rgb);
-impl_palette8!(PalettedRgba: PaletteRgba into_rgba Rgba);
+impl<C: TrueColor> Paletted for Paletted8<C> {
+    fn from_index(index: u8) -> Self {
+        Self::new(index)
+    }
+
+    fn palette_index(&self) -> u8 {
+        self.0
+    }
+}

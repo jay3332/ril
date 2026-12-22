@@ -15,6 +15,14 @@ pub enum Error {
     /// Received an invalid palette index.
     InvalidPaletteIndex,
 
+    /// An operation needed a color that is not in the image's palette, and the
+    /// [`PaletteResolver`][crate::palette::PaletteResolver] in effect was
+    /// [`Strict`][crate::palette::PaletteResolver::Strict].
+    ///
+    /// Use [`Nearest`][crate::palette::PaletteResolver::Nearest] to snap the color to the closest
+    /// entry already in the palette, or [`Grow`][crate::palette::PaletteResolver::Grow] to add it.
+    ColorNotInPalette,
+
     /// An invalid extension was provided when trying to resolve an image's encoding format
     /// from a file extension.
     ///
@@ -78,6 +86,11 @@ impl fmt::Display for Error {
         match self {
             Self::InvalidHexCode(hex_code) => write!(f, "Invalid hex code: {hex_code}"),
             Self::InvalidPaletteIndex => write!(f, "Invalid palette index"),
+            Self::ColorNotInPalette => write!(
+                f,
+                "Color is not in the image's palette; use a non-strict palette resolver to \
+                 substitute or add it"
+            ),
             Self::InvalidExtension(ext) => {
                 write!(f, "Invalid extension: {}", ext.to_string_lossy())
             }

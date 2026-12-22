@@ -5,11 +5,12 @@ use std::ops::DerefMut;
 use std::{
     io::{Read, Write},
     ops::Deref,
+    sync::Arc,
     time::Duration,
 };
 
 mod sealed {
-    use super::{ColorType, DisposalMethod, Duration, Frame, Image, LoopCount, Pixel};
+    use super::{Arc, ColorType, DisposalMethod, Duration, Frame, Image, LoopCount, Pixel};
 
     pub trait HasEncoderMetadata<C: Default, P: Pixel>: Sized {
         fn width(&self) -> u32;
@@ -21,6 +22,9 @@ mod sealed {
         fn color_type(&self) -> ColorType;
         fn bit_depth(&self) -> u8;
         fn palette(&self) -> Option<&[P::Color]> {
+            None
+        }
+        fn palette_arc(&self) -> Option<Arc<[P::Color]>> {
             None
         }
         fn config(self) -> C {
@@ -80,6 +84,9 @@ impl<'a, C: Default, P: Pixel> HasEncoderMetadata<C, P> for &'a Image<P> {
     fn palette(&self) -> Option<&[P::Color]> {
         Image::palette(self)
     }
+    fn palette_arc(&self) -> Option<Arc<[P::Color]>> {
+        Image::palette_arc(self).cloned()
+    }
 }
 
 impl<'a, C: Default, P: Pixel> HasEncoderMetadata<C, P> for &'a Frame<P> {
@@ -100,6 +107,9 @@ impl<'a, C: Default, P: Pixel> HasEncoderMetadata<C, P> for &'a Frame<P> {
     }
     fn palette(&self) -> Option<&[P::Color]> {
         Image::palette(self.image())
+    }
+    fn palette_arc(&self) -> Option<Arc<[P::Color]>> {
+        Image::palette_arc(self.image()).cloned()
     }
 }
 
@@ -138,6 +148,12 @@ impl<'a, C: Default, P: Pixel> HasEncoderMetadata<C, P> for &'a ImageSequence<P>
         self.first_frame()
             .and_then(|frame| Image::palette(frame.image()))
     }
+
+    fn palette_arc(&self) -> Option<Arc<[P::Color]>> {
+        self.first_frame()
+            .and_then(|frame| Image::palette_arc(frame.image()))
+            .cloned()
+    }
 }
 
 /// Manually configured encoder metadata. This is used to provide fine-grained control over the
@@ -167,7 +183,7 @@ pub struct EncoderMetadata<P: Pixel> {
     /// The bit depth of the pixels in the image.
     pub bit_depth: u8,
     /// The palette of the image.
-    pub palette: Option<Box<[P::Color]>>,
+    pub palette: Option<Arc<[P::Color]>>,
 }
 
 macro_rules! impl_from_metadata {
@@ -181,7 +197,7 @@ macro_rules! impl_from_metadata {
                         sequence: HasEncoderMetadata::<(), P>::sequence(&metadata),
                         color_type: HasEncoderMetadata::<(), P>::color_type(&metadata),
                         bit_depth: HasEncoderMetadata::<(), P>::bit_depth(&metadata),
-                        palette: HasEncoderMetadata::<(), P>::palette(&metadata).map(|p| p.to_vec().into_boxed_slice()),
+                        palette: HasEncoderMetadata::<(), P>::palette_arc(&metadata),
                     }
                 }
             }
@@ -209,6 +225,9 @@ impl<C: Default, P: Pixel> HasEncoderMetadata<C, P> for EncoderMetadata<P> {
     }
     fn palette(&self) -> Option<&[P::Color]> {
         self.palette.as_deref()
+    }
+    fn palette_arc(&self) -> Option<Arc<[P::Color]>> {
+        self.palette.clone()
     }
 }
 
@@ -299,7 +318,7 @@ impl<P: Pixel> EncoderMetadata<P> {
     /// Sets the palette of the image.
     #[must_use]
     pub fn with_palette(mut self, palette: impl Deref<Target = [P::Color]>) -> Self {
-        self.palette = Some(palette.to_vec().into_boxed_slice());
+        self.palette = Some(palette.to_vec().into());
         self
     }
 }
@@ -373,7 +392,7 @@ impl<C: Default, P: Pixel> DerefMut for EncoderMetadataWithConfig<C, P> {
 ///   [`Self::encode_frame`] to encode the image or frame.
 /// - Use [`EncoderMetadata::from`] to create encoder metadata from an image, frame, or sequence.
 ///
-/// ## Examples
+/// ## Example: Creating an encoder with manually configured metadata
 ///
 /// ```no_run
 /// use ril::encodings::png::{PngEncoder, PngEncoderOptions};
@@ -441,6 +460,7 @@ impl<C: Default, P: Pixel> DerefMut for EncoderMetadataWithConfig<C, P> {
 /// for the frame count or loop count.
 ///
 /// # Example
+///
 /// Lazily encode images into an animated PNG (APNG):
 ///
 /// ```no_run
