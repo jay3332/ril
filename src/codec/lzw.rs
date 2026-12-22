@@ -145,6 +145,7 @@ impl Codes {
     }
 }
 
+multiversion! {
 /// Encodes indices, which must all be less than `1 << min_code_size`.
 pub fn encode(data: &[u8], min_code_size: u8) -> Vec<u8> {
     let clear = 1_u32 << min_code_size;
@@ -196,6 +197,7 @@ pub fn encode(data: &[u8], min_code_size: u8) -> Vec<u8> {
     let _ = write;
     out.extend_from_slice(&buffer.to_le_bytes()[..len.div_ceil(8) as usize]);
     out
+}
 }
 
 #[cfg(test)]
