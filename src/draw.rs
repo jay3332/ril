@@ -269,12 +269,12 @@ impl<F: IntoFill> Line<F> {
 
         // vertical line, adjust horizontal
         if x1 == x2 {
-            x1 -= adjustment;
+            x1 = x1.saturating_sub(adjustment);
             x2 += difference;
         }
         // horizontal line, adjust vertical
         else {
-            y1 -= adjustment;
+            y1 = y1.saturating_sub(adjustment);
             y2 += difference;
         }
 
@@ -1023,8 +1023,8 @@ impl<F: IntoFill> Ellipse<F> {
     fn update_bounding_box(&mut self) {
         if let Some(ref mut fill) = self.fill {
             fill.set_bounding_box((
-                self.position.0 - self.radii.0,
-                self.position.1 - self.radii.1,
+                self.position.0.saturating_sub(self.radii.0),
+                self.position.1.saturating_sub(self.radii.1),
                 self.position.0 + self.radii.0,
                 self.position.1 + self.radii.1,
             ));
@@ -1128,8 +1128,9 @@ impl<F: IntoFill> Ellipse<F> {
             ($from:expr, $to:expr, $y:expr) => {{
                 let y = $y as u32;
 
-                for x in ($from as u32)..=($to as u32) {
-                    fill.plot(image, x, y, overlay);
+                // The circle could start to the left of the image
+                for x in ($from.max(0))..=($to) {
+                    fill.plot(image, x as u32, y, overlay);
                 }
             }};
         }

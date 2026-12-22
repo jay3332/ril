@@ -147,6 +147,7 @@ fn test_drawing_on_views_is_relative_and_cut_off() {
     check_draw(&Rectangle::at(1, 1).with_size(9, 9).with_fill(white));
     check_draw(&Rectangle::at(1, 0).with_size(9, 9).with_fill(gradient));
     check_draw(&Ellipse::<Rgb>::circle(2, 2, 2).with_border(Border::new(white, 1)));
+    check_draw(&Ellipse::circle(1, 1, 5).with_fill(white));
     check_draw(&Line::new((0, 0), (8, 8), white).with_antialiased(true));
     check_draw(&Paste::new(&sample()).with_position(2, 1));
 }
