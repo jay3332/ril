@@ -1,5 +1,6 @@
 //! Common error types.
 
+use crate::ImageFormat;
 use std::ffi::OsString;
 use std::fmt;
 
@@ -47,6 +48,11 @@ pub enum Error {
 
     /// No encoding format could be inferred for the given image.
     UnknownEncodingFormat,
+
+    /// No encoder or decoder is available for the given encoding format.
+    ///
+    /// Either the format is not supported yet, or its cargo feature is not enabled.
+    UnsupportedFormat(ImageFormat),
 
     /// An image received data incompatible with the image's dimensions.
     IncompatibleImageData {
@@ -99,6 +105,11 @@ impl fmt::Display for Error {
             #[cfg(feature = "text")]
             Self::FontError(msg) => write!(f, "Font error: {msg}"),
             Self::UnknownEncodingFormat => write!(f, "Could not infer encoding format"),
+            Self::UnsupportedFormat(format) => write!(
+                f,
+                "No encoder or decoder is available for the image format {format:?}. \
+                 Did you forget to enable its cargo feature?"
+            ),
             Self::UnsupportedColorType => write!(
                 f,
                 "Unsupported color type. Try using the `Dynamic` pixel type instead."
@@ -110,7 +121,7 @@ impl fmt::Display for Error {
             } => write!(
                 f,
                 "An image with dimensions {width}x{height} should have {} pixels, received {received} instead",
-                width * height,
+                u64::from(*width) * u64::from(*height),
             ),
             Self::IoError(error) => write!(f, "IO error: {error}"),
             Self::EmptyImageError => write!(f, "Tried encoding an empty image"),
