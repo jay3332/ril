@@ -242,6 +242,28 @@ fn test_png_bit_pixel_round_trip() -> ril::Result<()> {
 }
 
 #[test]
+fn test_apng_partial_frames_round_trip() -> ril::Result<()> {
+    let small = Image::from_pixels(2, [1, 2, 3, 4].map(Luma::new));
+    let sequence = ImageSequence::from_frames(vec![
+        Frame::from_image(Image::new(4, 4, Luma::new(9))),
+        Frame::from_image(small.clone()).with_offset(1, 2),
+        // Full size again, so the dimensions of the previous frame must not stick
+        Frame::from_image(Image::new(4, 4, Luma::new(7))),
+    ]);
+    let mut bytes = Vec::new();
+    sequence.encode(ImageFormat::Png, &mut bytes)?;
+
+    let frames = ImageSequence::<Luma>::from_bytes(ImageFormat::Png, &bytes)?
+        .collect::<ril::Result<Vec<_>>>()?;
+    assert_eq!(frames.len(), 3);
+    assert_eq!(frames[1].offset(), (1, 2));
+    assert_eq!(frames[1].data(), small.data());
+    assert_eq!(frames[2].offset(), (0, 0));
+    assert_eq!(frames[2].dimensions(), (4, 4));
+    Ok(())
+}
+
+#[test]
 fn test_apng_zero_delay_denominator() -> ril::Result<()> {
     let mut bytes = Vec::new();
     let mut encoder = png::Encoder::new(&mut bytes, 1, 1);

@@ -165,6 +165,9 @@ impl<P: Pixel, W: Write> Encoder<P, W> for GifEncoder<P, W> {
     #[allow(clippy::cast_precision_loss)]
     fn add_frame(&mut self, frame: &impl encode::FrameLike<P>) -> crate::Result<()> {
         let mut out = self.build_frame(frame.image())?;
+        let (x, y) = frame.offset();
+        out.left = dimension_to_u16(x, "GIF")?;
+        out.top = dimension_to_u16(y, "GIF")?;
 
         if let Some(delay) = frame.delay() {
             out.delay = (delay.as_millis() as f64 / 10.).round() as u16;
@@ -315,6 +318,7 @@ impl<P: Pixel, R: Read> Iterator for GifFrameIterator<P, R> {
         };
 
         Some(Ok(Frame::from_image(image)
+            .with_offset(frame.left as u32, frame.top as u32)
             .with_delay(Duration::from_millis(frame.delay as u64 * 10))
             .with_disposal(match frame.dispose {
                 gif::DisposalMethod::Keep | gif::DisposalMethod::Any => DisposalMethod::None,

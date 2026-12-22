@@ -40,6 +40,7 @@ pub struct Frame<P: Pixel> {
     inner: Image<P>,
     delay: Duration,
     disposal: DisposalMethod,
+    offset: (u32, u32),
 }
 
 impl<P: Pixel> Frame<P> {
@@ -50,6 +51,7 @@ impl<P: Pixel> Frame<P> {
             inner: image,
             delay: Duration::default(),
             disposal: DisposalMethod::default(),
+            offset: (0, 0),
         }
     }
 
@@ -90,6 +92,7 @@ impl<P: Pixel> Frame<P> {
             inner: f(self.inner),
             delay: self.delay,
             disposal: self.disposal,
+            offset: self.offset,
         }
     }
 
@@ -115,6 +118,29 @@ impl<P: Pixel> Frame<P> {
     #[must_use]
     pub const fn disposal(&self) -> DisposalMethod {
         self.disposal
+    }
+
+    /// Sets the position of the top-left corner of this frame on the canvas of the animation.
+    pub fn set_offset(&mut self, x: u32, y: u32) {
+        self.offset = (x, y);
+    }
+
+    /// Takes this frame and sets the position of its top-left corner on the canvas of the
+    /// animation.
+    #[must_use]
+    pub const fn with_offset(mut self, x: u32, y: u32) -> Self {
+        self.offset = (x, y);
+        self
+    }
+
+    /// Returns the position of the top-left corner of this frame on the canvas of the animation.
+    ///
+    /// Animations often only store the region that changed since the last frame, in which case the
+    /// image of the frame is smaller than the canvas and has to be drawn at this offset, on top of
+    /// the frames before it. Decoders do not do this for you.
+    #[must_use]
+    pub const fn offset(&self) -> (u32, u32) {
+        self.offset
     }
 }
 
