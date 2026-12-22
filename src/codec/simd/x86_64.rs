@@ -1,0 +1,432 @@
+//! Operations using SSE2, which is always available.
+
+#![allow(
+    unused_unsafe,
+    reason = "most of these are only unsafe in older versions of Rust"
+)]
+
+use std::arch::x86_64::*;
+
+#[derive(Copy, Clone)]
+pub struct Bytes8(__m128i);
+
+#[allow(
+    unused_unsafe,
+    reason = "these are only unsafe in older versions of Rust"
+)]
+impl Bytes8 {
+    #[inline(always)]
+    pub fn new(bytes: [u8; 8]) -> Self {
+        // SAFETY: SSE2 is always available
+        Self(unsafe { _mm_cvtsi64_si128(i64::from_le_bytes(bytes)) })
+    }
+
+    #[inline(always)]
+    pub fn to_array(self) -> [u8; 8] {
+        // SAFETY: SSE2 is always available
+        unsafe { _mm_cvtsi128_si64(self.0) }.to_le_bytes()
+    }
+
+    #[inline(always)]
+    pub fn add(self, other: Self) -> Self {
+        // SAFETY: SSE2 is always available
+        Self(unsafe { _mm_add_epi8(self.0, other.0) })
+    }
+
+    /// The average of each byte, rounded down.
+    #[inline(always)]
+    pub fn average(self, other: Self) -> Self {
+        // SAFETY: SSE2 is always available
+        Self(unsafe {
+            // The instruction rounds up, which is only different if the sum is odd
+            let odd = _mm_and_si128(_mm_xor_si128(self.0, other.0), _mm_set1_epi8(1));
+            _mm_sub_epi8(_mm_avg_epu8(self.0, other.0), odd)
+        })
+    }
+
+    /// Returns bytes with all bits set wherever this is at least as large as the other one.
+    #[inline(always)]
+    pub fn at_least(self, other: Self) -> Self {
+        // SAFETY: SSE2 is always available
+        Self(unsafe { _mm_cmpeq_epi8(_mm_max_epu8(self.0, other.0), self.0) })
+    }
+
+    #[inline(always)]
+    pub fn and(self, other: Self) -> Self {
+        // SAFETY: SSE2 is always available
+        Self(unsafe { _mm_and_si128(self.0, other.0) })
+    }
+
+    /// Chooses bits from the first one where they are set in here, and from the second one otherwise.
+    #[inline(always)]
+    pub fn select(self, first: Self, second: Self) -> Self {
+        // SAFETY: SSE2 is always available
+        Self(unsafe {
+            _mm_or_si128(
+                _mm_and_si128(self.0, first.0),
+                _mm_andnot_si128(self.0, second.0),
+            )
+        })
+    }
+}
+
+#[derive(Copy, Clone)]
+pub struct Bytes16(__m128i);
+
+#[allow(
+    unused_unsafe,
+    reason = "these are only unsafe in older versions of Rust"
+)]
+impl Bytes16 {
+    #[inline(always)]
+    pub fn new(bytes: &[u8; 16]) -> Self {
+        // SAFETY: SSE2 is always available, and there are 16 bytes to read
+        Self(unsafe { _mm_loadu_si128(bytes.as_ptr().cast()) })
+    }
+
+    #[inline(always)]
+    pub fn sub(self, other: Self) -> Self {
+        // SAFETY: SSE2 is always available
+        Self(unsafe { _mm_sub_epi8(self.0, other.0) })
+    }
+
+    /// The average of each byte, rounded down.
+    #[inline(always)]
+    pub fn average(self, other: Self) -> Self {
+        Self(Bytes8(self.0).average(Bytes8(other.0)).0)
+    }
+
+    #[inline(always)]
+    pub fn abs_diff(self, other: Self) -> Self {
+        // SAFETY: SSE2 is always available
+        Self(unsafe {
+            _mm_or_si128(
+                _mm_subs_epu8(self.0, other.0),
+                _mm_subs_epu8(other.0, self.0),
+            )
+        })
+    }
+
+    /// Returns bytes with all bits set wherever this is at least as large as the other one.
+    #[inline(always)]
+    pub fn at_least(self, other: Self) -> Self {
+        Self(Bytes8(self.0).at_least(Bytes8(other.0)).0)
+    }
+
+    /// Chooses bits from the first one where they are set in here, and from the second one otherwise.
+    #[inline(always)]
+    pub fn select(self, first: Self, second: Self) -> Self {
+        Self(Bytes8(self.0).select(Bytes8(first.0), Bytes8(second.0)).0)
+    }
+
+    /// Returns how far away each byte is from 0, where values above 127 are negative.
+    #[inline(always)]
+    pub fn magnitude(self) -> Self {
+        // SAFETY: SSE2 is always available
+        Self(unsafe { _mm_min_epu8(self.0, _mm_sub_epi8(_mm_setzero_si128(), self.0)) })
+    }
+}
+
+#[derive(Copy, Clone)]
+pub struct Sum(__m128i);
+
+#[allow(
+    unused_unsafe,
+    reason = "these are only unsafe in older versions of Rust"
+)]
+impl Sum {
+    #[inline(always)]
+    pub fn new() -> Self {
+        // SAFETY: SSE2 is always available
+        Self(unsafe { _mm_setzero_si128() })
+    }
+
+    /// Adds all of the bytes. This can be called 128 times before it could overflow.
+    #[inline(always)]
+    pub fn add(self, bytes: Bytes16) -> Self {
+        // SAFETY: SSE2 is always available
+        Self(unsafe { _mm_add_epi64(self.0, _mm_sad_epu8(bytes.0, _mm_setzero_si128())) })
+    }
+
+    #[inline(always)]
+    pub fn total(self) -> u32 {
+        // SAFETY: SSE2 is always available
+        unsafe {
+            let upper = _mm_unpackhi_epi64(self.0, self.0);
+            _mm_cvtsi128_si32(_mm_add_epi64(self.0, upper)) as u32
+        }
+    }
+}
+
+/// 8 signed integers with 16 bits that are operated on at once.
+#[derive(Copy, Clone)]
+pub struct Ints(__m128i);
+
+impl Ints {
+    #[inline(always)]
+    pub fn new(values: &[i16; 8]) -> Self {
+        // SAFETY: SSE2 is always available, and there are 8 values to read
+        Self(unsafe { _mm_loadu_si128(values.as_ptr().cast()) })
+    }
+
+    #[inline(always)]
+    pub fn splat(value: i16) -> Self {
+        // SAFETY: SSE2 is always available
+        Self(unsafe { _mm_set1_epi16(value) })
+    }
+
+    #[inline(always)]
+    pub fn from_bytes(bytes: Bytes8) -> Self {
+        // SAFETY: SSE2 is always available
+        Self(unsafe { _mm_unpacklo_epi8(bytes.0, _mm_setzero_si128()) })
+    }
+
+    #[inline(always)]
+    pub fn to_array(self) -> [i16; 8] {
+        // SAFETY: both are 16 bytes that can have any value
+        unsafe { std::mem::transmute(self.0) }
+    }
+
+    /// Limits every value to what fits into a byte.
+    #[inline(always)]
+    pub fn to_bytes(self) -> Bytes8 {
+        // SAFETY: SSE2 is always available
+        Bytes8(unsafe { _mm_packus_epi16(self.0, self.0) })
+    }
+
+    #[inline(always)]
+    pub fn add(self, other: Self) -> Self {
+        // SAFETY: SSE2 is always available
+        Self(unsafe { _mm_add_epi16(self.0, other.0) })
+    }
+
+    #[inline(always)]
+    pub fn sub(self, other: Self) -> Self {
+        // SAFETY: SSE2 is always available
+        Self(unsafe { _mm_sub_epi16(self.0, other.0) })
+    }
+
+    /// Multiplies all values, and only keeps the lower half of the result.
+    #[inline(always)]
+    pub fn mul(self, other: Self) -> Self {
+        // SAFETY: SSE2 is always available
+        Self(unsafe { _mm_mullo_epi16(self.0, other.0) })
+    }
+
+    /// Returns `self * factor * 2 >> 16`. The factor must be less than 2^14.
+    #[inline(always)]
+    pub fn mul_high(self, factor: i16) -> Self {
+        // SAFETY: SSE2 is always available
+        Self(unsafe { _mm_mulhi_epi16(self.0, _mm_set1_epi16(factor * 2)) })
+    }
+
+    #[inline(always)]
+    pub fn shift_left<const N: i32>(self) -> Self {
+        // SAFETY: SSE2 is always available
+        Self(unsafe { _mm_slli_epi16::<N>(self.0) })
+    }
+
+    #[inline(always)]
+    pub fn shift_right<const N: i32>(self) -> Self {
+        // SAFETY: SSE2 is always available
+        Self(unsafe { _mm_srai_epi16::<N>(self.0) })
+    }
+
+    #[inline(always)]
+    pub fn abs(self) -> Self {
+        self.copy_sign(self)
+    }
+
+    /// Changes the sign of values wherever the other one is negative.
+    #[inline(always)]
+    pub fn copy_sign(self, other: Self) -> Self {
+        // SAFETY: SSE2 is always available
+        unsafe {
+            let sign = _mm_srai_epi16::<15>(other.0);
+            Self(_mm_sub_epi16(_mm_xor_si128(self.0, sign), sign))
+        }
+    }
+
+    /// Multiplies everything as unsigned integers, and only keeps the upper half of the result.
+    #[inline(always)]
+    pub fn mul_high_unsigned(self, other: Self) -> Self {
+        // SAFETY: SSE2 is always available
+        Self(unsafe { _mm_mulhi_epu16(self.0, other.0) })
+    }
+
+    /// Divides everything by `1 << N` and rounds to the nearest value.
+    #[inline(always)]
+    pub fn round_shift<const N: i32>(self) -> Self {
+        // SAFETY: SSE2 is always available
+        unsafe {
+            let half = _mm_set1_epi16(1 << N >> 1);
+            Self(_mm_srai_epi16::<N>(_mm_add_epi16(self.0, half)))
+        }
+    }
+
+    /// Returns `self * a + other * b` without losing any precision.
+    #[inline(always)]
+    pub fn combine(self, a: i16, other: Self, b: i16) -> Wide {
+        // SAFETY: SSE2 is always available
+        unsafe {
+            let factors = _mm_set1_epi32((a as u16 as u32 | (b as u16 as u32) << 16) as i32);
+            Wide(
+                _mm_madd_epi16(_mm_unpacklo_epi16(self.0, other.0), factors),
+                _mm_madd_epi16(_mm_unpackhi_epi16(self.0, other.0), factors),
+            )
+        }
+    }
+
+    /// Returns `self << N` without losing any precision.
+    #[inline(always)]
+    pub fn widen<const N: i32>(self) -> Wide {
+        // SAFETY: SSE2 is always available
+        unsafe {
+            // Having the value twice results in it being in the upper half, regardless of what is below
+            let low = _mm_srai_epi32::<16>(_mm_unpacklo_epi16(self.0, self.0));
+            let high = _mm_srai_epi32::<16>(_mm_unpackhi_epi16(self.0, self.0));
+            Wide(_mm_slli_epi32::<N>(low), _mm_slli_epi32::<N>(high))
+        }
+    }
+
+    /// Swaps rows and columns.
+    #[inline(always)]
+    pub fn transpose(rows: [Self; 8]) -> [Self; 8] {
+        // SAFETY: SSE2 is always available
+        unsafe {
+            let [a, b, c, d, e, f, g, h] = rows.map(|row| row.0);
+            let (ab_0, ab_1) = (_mm_unpacklo_epi16(a, b), _mm_unpackhi_epi16(a, b));
+            let (cd_0, cd_1) = (_mm_unpacklo_epi16(c, d), _mm_unpackhi_epi16(c, d));
+            let (ef_0, ef_1) = (_mm_unpacklo_epi16(e, f), _mm_unpackhi_epi16(e, f));
+            let (gh_0, gh_1) = (_mm_unpacklo_epi16(g, h), _mm_unpackhi_epi16(g, h));
+            let (top_0, top_1) = (
+                _mm_unpacklo_epi32(ab_0, cd_0),
+                _mm_unpackhi_epi32(ab_0, cd_0),
+            );
+            let (top_2, top_3) = (
+                _mm_unpacklo_epi32(ab_1, cd_1),
+                _mm_unpackhi_epi32(ab_1, cd_1),
+            );
+            let (low_0, low_1) = (
+                _mm_unpacklo_epi32(ef_0, gh_0),
+                _mm_unpackhi_epi32(ef_0, gh_0),
+            );
+            let (low_2, low_3) = (
+                _mm_unpacklo_epi32(ef_1, gh_1),
+                _mm_unpackhi_epi32(ef_1, gh_1),
+            );
+            [
+                _mm_unpacklo_epi64(top_0, low_0),
+                _mm_unpackhi_epi64(top_0, low_0),
+                _mm_unpacklo_epi64(top_1, low_1),
+                _mm_unpackhi_epi64(top_1, low_1),
+                _mm_unpacklo_epi64(top_2, low_2),
+                _mm_unpackhi_epi64(top_2, low_2),
+                _mm_unpacklo_epi64(top_3, low_3),
+                _mm_unpackhi_epi64(top_3, low_3),
+            ]
+            .map(Self)
+        }
+    }
+}
+
+/// 8 signed integers with 32 bits that are operated on at once.
+#[derive(Copy, Clone)]
+pub struct Wide(__m128i, __m128i);
+
+impl Wide {
+    #[inline(always)]
+    pub fn add(self, other: Self) -> Self {
+        // SAFETY: SSE2 is always available
+        unsafe {
+            Self(
+                _mm_add_epi32(self.0, other.0),
+                _mm_add_epi32(self.1, other.1),
+            )
+        }
+    }
+
+    #[inline(always)]
+    pub fn sub(self, other: Self) -> Self {
+        // SAFETY: SSE2 is always available
+        unsafe {
+            Self(
+                _mm_sub_epi32(self.0, other.0),
+                _mm_sub_epi32(self.1, other.1),
+            )
+        }
+    }
+
+    /// Divides everything by `1 << N` and rounds to the nearest value. The result is limited to 16 bits.
+    #[inline(always)]
+    pub fn narrow<const N: i32>(self) -> Ints {
+        // SAFETY: SSE2 is always available
+        unsafe {
+            let half = _mm_set1_epi32(1 << (N - 1));
+            Ints(_mm_packs_epi32(
+                _mm_srai_epi32::<N>(_mm_add_epi32(self.0, half)),
+                _mm_srai_epi32::<N>(_mm_add_epi32(self.1, half)),
+            ))
+        }
+    }
+}
+
+/// Writes 8 pixels with 3 channels each.
+#[inline(always)]
+pub fn interleave(channels: [Bytes8; 3], out: &mut [u8; 24]) {
+    let [a, b, c] = channels;
+    // SAFETY: SSE2 is always available, and both types are 16 bytes
+    let pixels: [[u8; 4]; 8] = unsafe {
+        let (ab, c) = (
+            _mm_unpacklo_epi8(a.0, b.0),
+            _mm_unpacklo_epi8(c.0, _mm_setzero_si128()),
+        );
+        std::mem::transmute([_mm_unpacklo_epi16(ab, c), _mm_unpackhi_epi16(ab, c)])
+    };
+    // The last byte of each pixel is overwritten by the next one
+    for (i, pixel) in pixels[..7].iter().enumerate() {
+        out[i * 3..i * 3 + 4].copy_from_slice(pixel);
+    }
+    out[21..].copy_from_slice(&pixels[7][..3]);
+}
+
+/// Reads 8 pixels with 3 channels each.
+#[inline(always)]
+pub fn deinterleave(pixels: &[u8; 24]) -> [Bytes8; 3] {
+    std::array::from_fn(|channel| Bytes8::new(std::array::from_fn(|i| pixels[i * 3 + channel])))
+}
+
+/// Reads the first 3 channels of 8 pixels with 4 channels each.
+#[inline(always)]
+pub fn deinterleave_4(pixels: &[u8; 32]) -> [Bytes8; 3] {
+    // SAFETY: SSE2 is always available, and there are 32 bytes to read
+    unsafe {
+        let low = _mm_loadu_si128(pixels.as_ptr().cast());
+        let high = _mm_loadu_si128(pixels.as_ptr().add(16).cast());
+        let mask = _mm_set1_epi32(255);
+        let pack = |low, high| {
+            let words = _mm_packs_epi32(_mm_and_si128(low, mask), _mm_and_si128(high, mask));
+            Bytes8(_mm_packus_epi16(words, words))
+        };
+        [
+            pack(low, high),
+            pack(_mm_srli_epi32::<8>(low), _mm_srli_epi32::<8>(high)),
+            pack(_mm_srli_epi32::<16>(low), _mm_srli_epi32::<16>(high)),
+        ]
+    }
+}
+
+/// Returns a bit for each value that is not zero, starting from the least significant one.
+#[inline(always)]
+pub fn nonzero_mask(rows: &[Ints; 8]) -> u64 {
+    let mut mask = 0;
+    for (i, pair) in rows.chunks_exact(2).enumerate() {
+        // SAFETY: SSE2 is always available
+        let zeros = unsafe {
+            let bytes = _mm_packs_epi16(pair[0].0, pair[1].0);
+            _mm_movemask_epi8(_mm_cmpeq_epi8(bytes, _mm_setzero_si128()))
+        };
+        mask |= (zeros as u16 as u64) << (i * 16);
+    }
+    !mask
+}
