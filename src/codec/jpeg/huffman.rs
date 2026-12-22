@@ -108,7 +108,7 @@ impl<'a> ScanReader<'a> {
 
     /// Reads up to 16 bits. [`Self::refill`] has to be called before.
     #[inline(always)]
-    pub fn take(&mut self, len: u32) -> u32 {
+    pub const fn take(&mut self, len: u32) -> u32 {
         let value = self.peek(len);
         self.consume(len);
         value
@@ -122,7 +122,7 @@ impl<'a> ScanReader<'a> {
 
     /// Reads a signed value with the given amount of bits.
     #[inline(always)]
-    pub fn take_signed(&mut self, len: u32) -> i32 {
+    pub const fn take_signed(&mut self, len: u32) -> i32 {
         extend(self.take(len), len)
     }
 
