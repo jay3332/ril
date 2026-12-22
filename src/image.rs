@@ -60,10 +60,9 @@ pub struct Image<P: Pixel> {
     /// A 1-dimensional vector of pixels representing all pixels in the image. This is shaped
     /// according to the image's width and height to form the image.
     ///
-    /// This data is a low-level, raw representation of the image. You can see the various pixel
-    /// mapping functions, or use the [`pixels`][Image::pixels] method directly for higher level
-    /// representations of the data.
-    pub data: Vec<P>,
+    /// This is private so that its length always equals `width * height`. Encoders hand this buffer
+    /// to native code along with the dimensions, so a mismatch would be a memory safety issue.
+    pub(crate) data: Vec<P>,
     pub(crate) format: ImageFormat,
     pub(crate) overlay: OverlayMode,
     pub(crate) palette: Option<Arc<[P::Color]>>,
@@ -519,6 +518,31 @@ impl<P: Pixel> Image<P> {
         self.data.chunks_exact(self.width() as usize)
     }
 
+    /// Returns the pixels of the image as one contiguous slice, in row-major order.
+    ///
+    /// The length of the slice is always `width * height`.
+    #[inline]
+    #[must_use]
+    pub fn data(&self) -> &[P] {
+        &self.data
+    }
+
+    /// Returns the pixels of the image as one contiguous mutable slice, in row-major order.
+    ///
+    /// Use [`Self::set_data`] to replace the pixels with a new buffer.
+    #[inline]
+    #[must_use]
+    pub fn data_mut(&mut self) -> &mut [P] {
+        &mut self.data
+    }
+
+    /// Consumes the image and returns its pixels, in row-major order.
+    #[inline]
+    #[must_use]
+    pub fn into_data(self) -> Vec<P> {
+        self.data
+    }
+
     /// Returns the encoding format of the image. This is nothing more but metadata about the image.
     /// When saving the image, you will still have to explicitly specify the encoding format.
     #[inline]
@@ -820,10 +844,12 @@ impl<P: Pixel> Image<P> {
         self
     }
 
-    /// Returns the image replaced with the given data. It is up to you to make sure
-    /// the data is the correct size.
+    /// Returns the image replaced with the given data.
     ///
     /// The function should take the current image data and return the new data.
+    ///
+    /// # Panics
+    /// * The returned data has a different length than the current data.
     ///
     /// # Note
     /// The output image has no palette, since `f` maps raw data and cannot say what the result
@@ -833,10 +859,14 @@ impl<P: Pixel> Image<P> {
     ///
     /// [`Self::edit_colors`]: Image::edit_colors
     pub fn map_data<T: Pixel>(self, f: impl FnOnce(Vec<P>) -> Vec<T>) -> Image<T> {
+        let len = self.data.len();
+        let data = f(self.data);
+        assert_eq!(len, data.len(), "malformed data");
+
         Image {
             width: self.width,
             height: self.height,
-            data: f(self.data),
+            data,
             format: self.format,
             overlay: self.overlay,
             palette: None,
@@ -849,11 +879,7 @@ impl<P: Pixel> Image<P> {
     /// # Panics
     /// * Panics if the data is malformed.
     pub fn set_data(&mut self, data: Vec<P>) {
-        assert_eq!(
-            self.width() * self.height(),
-            data.len() as u32,
-            "malformed data"
-        );
+        assert_eq!(self.data.len(), data.len(), "malformed data");
 
         self.data = data;
     }

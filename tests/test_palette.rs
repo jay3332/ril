@@ -16,7 +16,7 @@ fn test_pixel_is_one_byte() {
     assert_eq!(std::mem::size_of::<Paletted8<Rgb>>(), 1);
     assert_eq!(std::mem::size_of::<Paletted8<Rgba>>(), 1);
     // The index buffer costs exactly one byte per pixel, palette excluded.
-    assert_eq!(std::mem::size_of_val(&*sample().data), 8);
+    assert_eq!(std::mem::size_of_val(sample().data()), 8);
 }
 
 #[test]
@@ -42,12 +42,13 @@ fn test_color_resolution() {
 #[test]
 fn test_invert_rewrites_palette_not_indices() {
     let mut image = sample();
-    let indices_before = image.data.clone();
+    let indices_before = image.data().to_vec();
 
     image.invert();
 
     assert_eq!(
-        image.data, indices_before,
+        image.data(),
+        indices_before,
         "inverting a paletted image must not touch the index buffer",
     );
     assert_eq!(image.palette().unwrap(), &[Rgb::black(), Rgb::white()]);
@@ -193,7 +194,7 @@ fn test_edit_colors_tracks_dimension_changes() -> ril::Result<()> {
     image.edit_colors(PaletteResolver::Nearest, |image| image.crop(0, 0, 1, 2))?;
 
     assert_eq!(image.dimensions(), (1, 2));
-    assert_eq!(image.data.len(), 2);
+    assert_eq!(image.data().len(), 2);
     assert_eq!(image.color_at(0, 0), Rgb::white());
 
     Ok(())
@@ -202,7 +203,7 @@ fn test_edit_colors_tracks_dimension_changes() -> ril::Result<()> {
 #[test]
 fn test_edit_colors_leaves_image_untouched_on_strict_failure() {
     let mut image = sample();
-    let before = image.data.clone();
+    let before = image.data().to_vec();
 
     let result = image.edit_colors(PaletteResolver::Strict, |image| {
         image.draw(
@@ -213,7 +214,7 @@ fn test_edit_colors_leaves_image_untouched_on_strict_failure() {
     });
 
     assert!(matches!(result, Err(ril::Error::ColorNotInPalette)));
-    assert_eq!(image.data, before);
+    assert_eq!(image.data(), before);
     assert_eq!(image.palette().unwrap().len(), 2);
 }
 
