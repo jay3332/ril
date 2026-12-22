@@ -41,6 +41,7 @@ static = ["libwebp-sys2?/static"]
 criterion = "^0.4"
 image = "^0"
 imageproc = "^0.23"
+png = "^0.17"
 rusttype = "^0.9"
 
 [profile.test]
