@@ -1406,6 +1406,10 @@ impl<P: Pixel> Image<P> {
 
     /// Takes this image and flattens this paletted image into an unpaletted image. This is similar
     /// to [`Self::convert`] but the output type is automatically resolved.
+    ///
+    /// # Panics
+    /// * The image does not have a palette.
+    /// * A pixel refers to a color that is not in the palette.
     #[must_use = "the image is consumed by this method and returns a new image"]
     pub fn flatten_palette(mut self) -> Image<P::Color>
     where
