@@ -1870,7 +1870,6 @@ macro_rules! impl_cast_quantize {
             fn from(image: Image<$t>) -> Self {
                 let width = image.width();
                 let (palette, pixels) = crate::quantize::Quantizer::new()
-                    .with_palette_size(image.data.len())
                     .quantize(image.data)
                     .expect("unable to quantize image");
 
