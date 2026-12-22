@@ -1207,10 +1207,12 @@ impl Pixel for Rgba {
     }
 
     #[allow(clippy::cast_lossless)]
+    #[inline]
     fn merge_with_alpha(self, other: Self, alpha: u8) -> Self {
         self.merge(other.with_alpha(div_255(other.a as u32 * alpha as u32)))
     }
 
+    #[inline]
     fn overlay_with_alpha(self, other: Self, mode: OverlayMode, alpha: u8) -> Self {
         match mode {
             OverlayMode::Replace => other.with_alpha(alpha),
