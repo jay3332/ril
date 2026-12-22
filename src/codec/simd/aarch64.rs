@@ -5,6 +5,7 @@
     reason = "most of these are only unsafe in older versions of Rust"
 )]
 
+#[allow(clippy::wildcard_imports)]
 use std::arch::aarch64::*;
 
 #[derive(Copy, Clone)]

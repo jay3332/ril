@@ -406,7 +406,7 @@ fn split_row<const N: usize>(source: &[u8], luma: &mut [u8], cb: &mut [u8], cr: 
     let mut chunks = source.chunks(8 * N);
     for ((luma, cb), cr) in targets {
         // There is always at least one pixel, as this is never more than what is needed to fill up a group
-        let chunk = chunks.next().unwrap_or(&source[source.len() - N..]);
+        let chunk = chunks.next().unwrap_or_else(|| &source[source.len() - N..]);
         let mut padded = [0; 32];
         let pixels = if chunk.len() == 8 * N {
             chunk

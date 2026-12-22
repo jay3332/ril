@@ -127,7 +127,7 @@ impl Codes {
 
     /// Returns the code, or adds the given one if there is none yet.
     #[inline(always)]
-    fn find_or_insert(&mut self, prefix: u32, byte: u8, new: u32) -> Option<u32> {
+    const fn find_or_insert(&mut self, prefix: u32, byte: u8, new: u32) -> Option<u32> {
         let key = prefix << 8 | byte as u32;
         let mut index = (key.wrapping_mul(0x9E37_79B1) >> (32 - Self::BITS)) as usize;
         loop {

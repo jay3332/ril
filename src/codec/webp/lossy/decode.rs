@@ -622,7 +622,7 @@ impl Decoder<'_> {
     }
 }
 
-fn to_blocks(coefficients: &[i16; 384]) -> &[[i16; 16]; 24] {
+const fn to_blocks(coefficients: &[i16; 384]) -> &[[i16; 16]; 24] {
     // SAFETY: both have the same size and alignment
     unsafe { &*std::ptr::from_ref(coefficients).cast() }
 }

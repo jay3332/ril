@@ -132,7 +132,7 @@ impl<'a> BitReader<'a> {
     }
 
     #[inline(always)]
-    pub fn consume(&mut self, len: u32) {
+    pub const fn consume(&mut self, len: u32) {
         self.buffer >>= len;
         self.len -= len as i32;
     }
@@ -178,7 +178,7 @@ impl<'a> BitReader<'a> {
     }
 
     /// Continues reading from the given position.
-    pub fn seek(&mut self, position: usize) {
+    pub const fn seek(&mut self, position: usize) {
         (self.position, self.buffer, self.len) = (position, 0, 0);
     }
 }

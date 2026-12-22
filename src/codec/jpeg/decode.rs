@@ -379,7 +379,9 @@ impl<'a> Decoder<'a> {
             component.previous_dc = 0;
             if component.factors.is_none() && frame.mode != Mode::Lossless {
                 // These can be replaced before the next scan
-                component.factors = self.quantization[component.quantization].clone();
+                component
+                    .factors
+                    .clone_from(&self.quantization[component.quantization]);
             }
         }
 
@@ -703,7 +705,7 @@ impl<'a> Decoder<'a> {
     fn transform(&self, frame: &Frame) -> Transform {
         let ids = frame.components.iter().map(|component| component.id);
         match (&ids.collect::<Vec<_>>()[..], self.adobe_transform) {
-            (&[_], _) | (b"RGB", _) => Transform::None,
+            (&[_] | b"RGB", _) => Transform::None,
             (&[_, _, _, _], None | Some(0)) => Transform::Cmyk,
             (&[_, _, _, _], _) => Transform::Ycck,
             (&[1, 2, 3], _) => Transform::Ycc,
@@ -962,7 +964,7 @@ fn write_block(
                 .as_mut_ptr()
                 .add(y * stride)
                 .cast::<[u8; 8]>()
-                .write(row)
+                .write(row);
         }
     };
 

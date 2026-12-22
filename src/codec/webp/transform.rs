@@ -261,7 +261,7 @@ fn add_prediction(mode: u8, row: &mut [Rgba], above: &[Rgba], start: usize, end:
 }
 
 #[inline(always)]
-fn add_bytes(a: Rgba, b: Rgba) -> Rgba {
+const fn add_bytes(a: Rgba, b: Rgba) -> Rgba {
     let (a, b) = (u32::from_le_bytes(a), u32::from_le_bytes(b));
     // Leave out the highest bit of each byte, so that there is no carry to the next one
     let sum = (a & 0x7F7F_7F7F) + (b & 0x7F7F_7F7F);
