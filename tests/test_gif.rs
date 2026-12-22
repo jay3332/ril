@@ -40,3 +40,10 @@ fn test_gif_palette_decode() -> ril::Result<()> {
 
     Ok(())
 }
+
+#[test]
+fn test_gif_rejects_oversized_images() {
+    let result = Image::new(70_000, 1, Rgb::black()).encode(ImageFormat::Gif, &mut Vec::new());
+
+    assert!(matches!(result, Err(ril::Error::EncodingError(_))));
+}
