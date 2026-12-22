@@ -46,6 +46,8 @@ jobs:
       run: git clone -b benchmarks https://github.com/jay3332/ril target/criterion
 
     - name: Run benchmark
+      # Specifying bash enables `pipefail`, otherwise this step succeeds even if the benchmarks fail
+      shell: bash
       run: cargo criterion --all-features --message-format=json | criterion-table > BENCHMARKS.md
     
     - name: Upload artifact

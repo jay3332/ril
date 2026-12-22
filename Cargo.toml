@@ -41,7 +41,7 @@ static = ["libwebp-sys2?/static"]
 [dev-dependencies]
 criterion = "^0.4"
 gif = "^0.13"
-image = "^0"
+image = "^0.24" # must be the version that imageproc depends on
 imageproc = "^0.23"
 png = "^0.17"
 rusttype = "^0.9"
