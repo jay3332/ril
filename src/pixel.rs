@@ -12,6 +12,7 @@ use std::{
     fmt::{self, Debug, Formatter},
     hash::Hash,
     marker::PhantomData,
+    mem::ManuallyDrop,
     ops::Not,
 };
 
@@ -696,12 +697,20 @@ fn pixels_from_channels<P: Pixel>(
     if !is_channels::<P>() || color_type != P::COLOR_TYPE {
         return Err(bytes);
     }
+    let mut bytes = bytes;
     let len = bytes.len() / size_of::<P>();
     assert_eq!(bytes.len() % size_of::<P>(), 0, "malformed data");
-    let bytes = Box::into_raw(bytes.into_boxed_slice());
+    if bytes.capacity() % size_of::<P>() != 0 {
+        bytes.shrink_to_fit();
+    }
+    if bytes.capacity() % size_of::<P>() != 0 {
+        return Err(bytes);
+    }
+    let capacity = bytes.capacity() / size_of::<P>();
+    let mut bytes = ManuallyDrop::new(bytes);
     // SAFETY: this type only consists of `u8`s without any padding, and the allocation has the same
-    // size and alignment as one of `len` pixels
-    Ok(unsafe { Vec::from_raw_parts(bytes.cast(), len, len) })
+    // size and alignment as one of `capacity` pixels
+    Ok(unsafe { Vec::from_raw_parts(bytes.as_mut_ptr().cast(), len, capacity) })
 }
 
 /// Converts between channels of the most common types, or returns `None` for all others.
