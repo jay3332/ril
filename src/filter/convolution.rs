@@ -296,7 +296,9 @@ pub(super) fn convolve_axes<P: Channels>(
 
     // Many rows are needed for each one, which would be loaded from slower caches every time. Instead, this
     // finishes narrow strips of a few rows at a time so that everything stays in the fastest one.
+    #[allow(clippy::items_after_statements)]
     const ROWS: usize = 32;
+    #[allow(clippy::items_after_statements)]
     const STRIP: usize = 256;
 
     let len = width * P::CHANNELS;

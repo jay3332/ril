@@ -17,8 +17,13 @@
     clippy::many_single_char_names,
     clippy::precedence,
     clippy::similar_names,
+    clippy::elidable_lifetime_names,
+    clippy::if_not_else,
+    clippy::useless_let_if_seq,
+    clippy::while_let_loop,
     clippy::suboptimal_flops, // `mul_add` is slow without hardware support for it
-    clippy::too_many_lines
+    clippy::too_many_lines,
+    clippy::trivially_copy_pass_by_ref
 )]
 
 #[cfg(any(feature = "png", feature = "webp"))]

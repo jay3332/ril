@@ -101,7 +101,7 @@ impl<'a> ScanReader<'a> {
     }
 
     #[inline(always)]
-    pub fn consume(&mut self, len: u32) {
+    pub const fn consume(&mut self, len: u32) {
         self.buffer <<= len;
         self.len -= len;
     }
@@ -265,7 +265,7 @@ impl HuffmanTable {
 
     /// Looks up the next coefficient without consuming it, which might not exist.
     #[inline(always)]
-    pub fn coefficient(&self, reader: &ScanReader<'_>) -> Coefficient {
+    pub const fn coefficient(&self, reader: &ScanReader<'_>) -> Coefficient {
         Coefficient(self.values[reader.peek(LOOKUP_BITS) as usize])
     }
 

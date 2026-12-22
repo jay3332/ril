@@ -171,7 +171,7 @@ fn write_lengths(writer: &mut BitWriter, lengths: &[u8], literal_count: usize, i
             symbols.push((symbol, (count - min) as u8, bits));
             run -= count;
         }
-        symbols.extend(std::iter::repeat((length, 0, 0)).take(run));
+        symbols.extend(std::iter::repeat_n((length, 0, 0), run));
     }
 
     let mut frequencies = [0; 19];
