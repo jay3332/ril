@@ -280,7 +280,6 @@ mod resize;
 pub mod sequence;
 #[cfg(feature = "text")]
 pub mod text;
-pub mod vector;
 pub mod view;
 
 macro_rules! inline_doc {
@@ -323,7 +322,6 @@ inline_doc! {
     pub use text::{
         Font, HorizontalAnchor, TextAlign, TextLayout, TextSegment, VerticalAnchor, WrapStyle,
     };
-    pub use vector::{FromVector, IntoVector, Vector};
     pub use view::{ImageView, ImageViewMut};
 }
 
@@ -343,11 +341,11 @@ pub mod prelude {
     pub use super::{
         Alpha, Banded, BitPixel, Border, BorderPosition, BoxBlur, ColorType, Convolution, Decoder,
         DisposalMethod, Draw, Dynamic, DynamicKernel, DynamicSubpixel, Ellipse, Encoder,
-        EncoderMetadata, Fill, Filter, Frame, FrameIterator, FromVector, GaussianBlur, Image,
-        ImageFormat, ImageSequence, ImageView, ImageViewMut, IntoFill, IntoVector, Line, LoopCount,
-        Luma, Median, OverlayMode, PaletteMap, PaletteResolver, Paletted, Paletted8, Paste, Pixel,
-        Polygon, Rectangle, Resolved, Rgb, Rgba, SingleFrameIterator, Sobel, StaticKernel,
-        TrueColor, UnsharpMask, Vector,
+        EncoderMetadata, Fill, Filter, Frame, FrameIterator, GaussianBlur, Image, ImageFormat,
+        ImageSequence, ImageView, ImageViewMut, IntoFill, Line, LoopCount, Luma, Median,
+        OverlayMode, PaletteMap, PaletteResolver, Paletted, Paletted8, Paste, Pixel, Polygon,
+        Rectangle, Resolved, Rgb, Rgba, SingleFrameIterator, Sobel, StaticKernel, TrueColor,
+        UnsharpMask,
     };
 
     #[cfg(feature = "resize")]
