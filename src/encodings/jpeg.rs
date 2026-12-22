@@ -1,12 +1,11 @@
 use super::{color_bytes, dimension_to_u16, ColorType};
-use crate::pixel::pixels_from_bytes;
 use crate::{
+    codec::jpeg::{decode_jpeg, encode_jpeg, Color, Layout},
     encode::{self, Decoder, Encoder},
+    pixel::pixels_from_vec,
     Error, Image, ImageFormat, Pixel, Result, SingleFrameIterator,
 };
 
-use jpeg_decoder::PixelFormat as DecoderPixelFormat;
-use jpeg_encoder::ColorType as EncoderColorType;
 use std::{
     io::{Read, Write},
     marker::PhantomData,
@@ -63,10 +62,10 @@ enum JpegSpecialCase {
     None,
 }
 
-/// A JPEG encoder interface over [`jpeg_encoder::Encoder`].
+/// Encodes JPEG images.
 pub struct JpegEncoder<P: Pixel, W: Write> {
     native_color_type: ColorType,
-    color_type: EncoderColorType,
+    layout: Layout,
     special_case: JpegSpecialCase,
     quality: u8,
     writer: Option<W>,
@@ -78,11 +77,11 @@ impl<P: Pixel, W: Write> Encoder<P, W> for JpegEncoder<P, W> {
 
     fn new(dest: W, metadata: impl encode::HasEncoderMetadata<Self::Config, P>) -> Result<Self> {
         let sample = (metadata.color_type(), metadata.bit_depth());
-        let color_type = match sample {
-            (ColorType::Rgb | ColorType::PaletteRgb, 8) => EncoderColorType::Rgb,
-            (ColorType::Rgba | ColorType::PaletteRgba, 8) => EncoderColorType::Rgba,
+        let layout = match sample {
+            (ColorType::Rgb | ColorType::PaletteRgb, 8) => Layout::Rgb,
+            (ColorType::Rgba | ColorType::PaletteRgba, 8) => Layout::Rgba,
             // Just like how Rgba strips into Rgb, perform the same thing here manually
-            (ColorType::Luma, 1 | 8) | (ColorType::LumaA, 8) => EncoderColorType::Luma,
+            (ColorType::Luma, 1 | 8) | (ColorType::LumaA, 8) => Layout::Luma,
             _ => return Err(Error::UnsupportedColorType),
         };
         let special_case = match sample {
@@ -93,7 +92,7 @@ impl<P: Pixel, W: Write> Encoder<P, W> for JpegEncoder<P, W> {
 
         Ok(Self {
             native_color_type: metadata.color_type(),
-            color_type,
+            layout,
             special_case,
             quality: metadata.config().quality,
             writer: Some(dest),
@@ -127,13 +126,21 @@ impl<P: Pixel, W: Write> Encoder<P, W> for JpegEncoder<P, W> {
             JpegSpecialCase::None => (),
         }
 
-        let encoder = jpeg_encoder::Encoder::new(
-            self.writer.take().ok_or_else(|| {
-                Error::EncodingError("JPEG cannot encode multiple frames".to_string())
-            })?,
+        let mut writer = self.writer.take().ok_or_else(|| {
+            Error::EncodingError("JPEG cannot encode multiple frames".to_string())
+        })?;
+        if width == 0 || height == 0 {
+            return Err(Error::EmptyImageError);
+        }
+        let out = encode_jpeg(
+            (width, height),
+            self.layout,
+            &data,
             self.quality,
+            Vec::new(),
         );
-        encoder.encode(&data, width, height, self.color_type)?;
+        writer.write_all(&out)?;
+        writer.flush()?;
         Ok(())
     }
 
@@ -143,7 +150,7 @@ impl<P: Pixel, W: Write> Encoder<P, W> for JpegEncoder<P, W> {
     }
 }
 
-/// A JPEG decoder interface over [`jpeg_decoder::Decoder`].
+/// Decodes JPEG images.
 #[derive(Default)]
 pub struct JpegDecoder<P: Pixel, R: Read> {
     _marker: PhantomData<(P, R)>,
@@ -162,53 +169,18 @@ impl<P: Pixel, R: Read> JpegDecoder<P, R> {
 impl<P: Pixel, R: Read> Decoder<P, R> for JpegDecoder<P, R> {
     type Sequence = SingleFrameIterator<P>;
 
-    #[allow(clippy::cast_lossless)]
-    fn decode(&mut self, stream: R) -> Result<Image<P>> {
-        let mut decoder = jpeg_decoder::Decoder::new(stream);
-        let data = decoder.decode()?;
+    fn decode(&mut self, mut stream: R) -> Result<Image<P>> {
+        let mut data = Vec::new();
+        stream.read_to_end(&mut data)?;
+        let image = decode_jpeg(&data).map_err(|err| Error::DecodingError(err.to_string()))?;
 
-        let info = decoder.info().unwrap();
-        let (color_type, bit_depth) = match info.pixel_format {
-            DecoderPixelFormat::L8 => (ColorType::Luma, 8),
-            DecoderPixelFormat::L16 => (ColorType::Luma, 16),
-            DecoderPixelFormat::RGB24 | DecoderPixelFormat::CMYK32 => (ColorType::Rgb, 8),
+        let (color_type, bit_depth) = match image.color {
+            Color::Luma => (ColorType::Luma, 8),
+            Color::Luma16 => (ColorType::Luma, 16),
+            Color::Rgb => (ColorType::Rgb, 8),
         };
-        let perform_conversion = info.pixel_format == jpeg_decoder::PixelFormat::CMYK32;
-
-        let pixel_size = info.pixel_format.pixel_bytes();
-        let data = if perform_conversion || bit_depth == 16 {
-            data.chunks_exact(pixel_size)
-                .map(|chunk| {
-                    if bit_depth == 16 {
-                        // The decoder yields native-endian samples, but raw parts are big-endian
-                        let sample = u16::from_ne_bytes([chunk[0], chunk[1]]).to_be_bytes();
-                        return P::from_raw_parts(color_type, bit_depth, &sample);
-                    }
-
-                    let c = chunk[0] as f32 / 255.0;
-                    let y = chunk[1] as f32 / 255.0;
-                    let m = chunk[2] as f32 / 255.0;
-                    let k = chunk[3] as f32 / 255.0;
-
-                    let rgb = [
-                        (255.0 * (1.0 - c) * (1.0 - k)).round() as u8,
-                        (255.0 * (1.0 - y) * (1.0 - k)).round() as u8,
-                        (255.0 * (1.0 - m) * (1.0 - k)).round() as u8,
-                    ];
-                    P::from_raw_parts(color_type, bit_depth, &rgb)
-                })
-                .collect::<Result<Vec<_>>>()?
-        } else {
-            pixels_from_bytes(color_type, bit_depth, pixel_size, &data)?
-        };
-
-        Image::from_decoded(
-            info.width as u32,
-            info.height as u32,
-            data,
-            ImageFormat::Jpeg,
-            None,
-        )
+        let data = pixels_from_vec(color_type, bit_depth, image.data)?;
+        Image::from_decoded(image.width, image.height, data, ImageFormat::Jpeg, None)
     }
 
     fn decode_sequence(&mut self, stream: R) -> Result<Self::Sequence> {
