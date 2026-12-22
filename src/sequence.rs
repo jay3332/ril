@@ -3,7 +3,7 @@
 use crate::{Error, FrameIterator, Image, ImageFormat, Pixel, Result};
 use std::{
     fs::File,
-    io::{Cursor, Read, Write},
+    io::{BufReader, BufWriter, Cursor, Read, Write},
     path::Path,
     time::Duration,
 };
@@ -370,7 +370,7 @@ impl<P: Pixel> ImageSequence<P> {
             format => format,
         };
 
-        format.run_sequence_decoder(file)
+        format.run_sequence_decoder(BufReader::new(file))
     }
 
     /// Encodes this image sequence with the given encoding and writes it to the given write buffer.
@@ -391,8 +391,11 @@ impl<P: Pixel> ImageSequence<P> {
     /// * `UnsupportedFormat`: No encoder is available for the format. Is its cargo feature
     ///   enabled?
     pub fn save(&self, encoding: ImageFormat, path: impl AsRef<Path>) -> Result<()> {
-        let mut file = File::create(path).map_err(Error::IoError)?;
-        self.encode(encoding, &mut file)
+        let mut file = BufWriter::new(File::create(path)?);
+        self.encode(encoding, &mut file)?;
+        // Dropping a `BufWriter` ignores errors, so flush explicitly.
+        file.flush()?;
+        Ok(())
     }
 
     /// Saves the image sequence to the given path, inferring the encoding from the given

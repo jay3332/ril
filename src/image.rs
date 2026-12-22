@@ -17,7 +17,7 @@ use num_traits::{SaturatingAdd, SaturatingSub};
 use std::{
     fmt::{self, Display},
     fs::File,
-    io::{Read, Write},
+    io::{BufWriter, Read, Write},
     num::NonZeroU32,
     ops::Not,
     path::Path,
@@ -434,8 +434,12 @@ impl<P: Pixel> Image<P> {
     /// # }
     /// ```
     pub fn save(&self, encoding: ImageFormat, path: impl AsRef<Path>) -> Result<()> {
-        let mut file = File::create(path).map_err(Error::IoError)?;
-        self.encode(encoding, &mut file)
+        // Some encoders write a few bytes at a time, which is very slow on an unbuffered file.
+        let mut file = BufWriter::new(File::create(path)?);
+        self.encode(encoding, &mut file)?;
+        // Dropping a `BufWriter` ignores errors, so flush explicitly.
+        file.flush()?;
+        Ok(())
     }
 
     /// Saves the image to the given path, inferring the encoding from the path/filename extension.
