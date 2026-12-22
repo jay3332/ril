@@ -167,6 +167,7 @@ Versions prior to v0.7 are not tagged/released on GitHub.
   with colors that are slightly off
 - Add `Fill::plot_row`, `Pixel::overlay_row`, and `Pixel::overlay_row_with`, which overlay multiple pixels at once
 - Add `LoopCount::count_or`
+- The `all` and `all-pure` features now enable the `gradient` feature
 - Add `Rgb[a]::from_u32`
 
 ### Fixes
