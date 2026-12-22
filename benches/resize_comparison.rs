@@ -14,9 +14,8 @@ macro_rules! bench_ril {
             |b| {
                 let image = Image::<Rgba>::open("benches/resize_sample.png").unwrap();
 
-                b.iter(|| {
-                    image.clone().resize($w, $h, ResizeAlgorithm::$algorithm);
-                });
+                // This resizes in place, so unlike with image-rs a copy is required
+                b.iter(|| image.clone().resized($w, $h, ResizeAlgorithm::$algorithm));
             },
         );
     }};
@@ -34,11 +33,7 @@ macro_rules! bench_image_rs {
             |b| {
                 let image = image::open("benches/resize_sample.png").unwrap();
 
-                b.iter(|| {
-                    image
-                        .clone()
-                        .resize($w, $h, image::imageops::FilterType::$algorithm);
-                });
+                b.iter(|| image.resize($w, $h, image::imageops::FilterType::$algorithm));
             },
         );
     }};

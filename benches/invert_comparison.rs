@@ -1,6 +1,7 @@
 use criterion::{criterion_group, criterion_main, Criterion};
 use ril::encodings::gif::{GifDecoder, GifEncoder};
 use ril::prelude::*;
+use std::io::Cursor;
 use std::ops::Not;
 use std::time::Duration;
 
@@ -87,8 +88,9 @@ pub fn bench_invert_gif(c: &mut Criterion) {
             use image::AnimationDecoder;
 
             out = Vec::new();
-            let decoder = GifDecoder::new(RAW).unwrap();
-            let mut encoder = GifEncoder::new(&mut out);
+            let decoder = GifDecoder::new(Cursor::new(RAW)).unwrap();
+            // This is the default speed of ril
+            let mut encoder = GifEncoder::new_with_speed(&mut out, 10);
 
             decoder.into_frames().for_each(|frame| {
                 let mut frame = frame.unwrap();
