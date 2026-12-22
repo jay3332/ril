@@ -19,12 +19,16 @@ pub mod bits;
 pub mod checksum;
 #[cfg(feature = "png")]
 pub mod deflate;
+#[cfg(feature = "gif")]
+pub mod gif;
 #[cfg(feature = "png")]
 pub mod huffman;
 #[cfg(feature = "png")]
 pub mod inflate;
 #[cfg(feature = "jpeg")]
 pub mod jpeg;
+#[cfg(feature = "gif")]
+pub mod lzw;
 #[cfg(feature = "png")]
 pub mod png;
 #[cfg(any(feature = "png", feature = "jpeg"))]
