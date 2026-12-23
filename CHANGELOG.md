@@ -222,6 +222,7 @@ Versions prior to v0.7 are not tagged/released on GitHub.
 - Inverting `Rgb` images is up to 7x faster, and brightening or darkening them is up to 50x faster
 - `Image::from_fn` is up to 5x faster, and converting between pixel types is up to 2x faster
 - Drawing rectangles, ellipses, and polygons is 3-60x faster
+- Drawing text is about 2x faster if it contains the same characters multiple times
 - Drawing gradients is 7-12x faster, or 35-50x faster if they do not have to be exact
 - Encoding PNGs, GIFs, and lossless WebPs, as well as decoding JPEGs, makes use of AVX2 and BMI2 on x86-64 processors
   that support them, which is detected when running the program
