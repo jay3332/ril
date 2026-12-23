@@ -3,21 +3,21 @@
 const MODULO: u32 = 65521;
 
 /// Calculates the Adler-32 checksum of the data.
-pub fn adler32(data: &[u8]) -> u32 {
+pub fn adler32(adler: u32, data: &[u8]) -> u32 {
     #[cfg(target_arch = "x86_64")]
     if std::arch::is_x86_feature_detected!("avx2") {
         // SAFETY: the feature is available
-        return unsafe { adler32_avx2(data) };
+        return unsafe { adler32_avx2(adler, data) };
     }
-    adler32_generic(data)
+    adler32_generic(adler, data)
 }
 
-fn adler32_generic(data: &[u8]) -> u32 {
+fn adler32_generic(adler: u32, data: &[u8]) -> u32 {
     const LANES: usize = 16;
     /// Few enough bytes for the sum of each lane to fit into 16 bits.
     const BLOCK: usize = 256 * LANES;
 
-    let (mut a, mut b) = (1, 0);
+    let (mut a, mut b) = (adler & 0xFFFF, adler >> 16);
     for block in data.chunks(BLOCK) {
         // `a` is the sum of all bytes, and is added to `b` after each one. Every lane has its own sums, which
         // are only combined at the end.
@@ -52,7 +52,7 @@ fn adler32_generic(data: &[u8]) -> u32 {
 
 #[cfg(target_arch = "x86_64")]
 #[target_feature(enable = "avx2")]
-unsafe fn adler32_avx2(data: &[u8]) -> u32 {
+unsafe fn adler32_avx2(adler: u32, data: &[u8]) -> u32 {
     #[allow(clippy::wildcard_imports)]
     use std::arch::x86_64::*;
 
@@ -76,7 +76,7 @@ unsafe fn adler32_avx2(data: &[u8]) -> u32 {
         lanes.iter().sum::<u32>()
     };
 
-    let (mut a, mut b) = (1, 0);
+    let (mut a, mut b) = (adler & 0xFFFF, adler >> 16);
     let zero = _mm256_setzero_si256();
     let ones = _mm256_set1_epi16(1);
     let weights = _mm256_loadu_si256(WEIGHTS.as_ptr().cast());
@@ -239,7 +239,7 @@ mod tests {
 
     #[test]
     fn test_checksums() {
-        assert_eq!(adler32(b"Wikipedia"), 0x11E6_0398);
+        assert_eq!(adler32(1, b"Wikipedia"), 0x11E6_0398);
         assert_eq!(crc32(0, b"123456789"), 0xCBF4_3926);
         assert_eq!(crc32(crc32(0, b"1234"), b"56789"), 0xCBF4_3926);
 
@@ -256,8 +256,12 @@ mod tests {
             a = (a + u32::from(byte)) % 65521;
             b = (b + a) % 65521;
         }
-        assert_eq!(adler32(&data), b << 16 | a);
-        assert_eq!(adler32_generic(&data), b << 16 | a);
+        assert_eq!(adler32(1, &data), b << 16 | a);
+        assert_eq!(adler32_generic(1, &data), b << 16 | a);
+        assert_eq!(
+            adler32(adler32(1, &data[..7000]), &data[7000..]),
+            b << 16 | a
+        );
         // The largest sums possible
         let ones = [255; 5552 * 2];
         let (mut a, mut b) = (1, 0);
@@ -265,7 +269,7 @@ mod tests {
             a = (a + u32::from(byte)) % 65521;
             b = (b + a) % 65521;
         }
-        assert_eq!(adler32(&ones), b << 16 | a);
-        assert_eq!(adler32_generic(&ones), b << 16 | a);
+        assert_eq!(adler32(1, &ones), b << 16 | a);
+        assert_eq!(adler32_generic(1, &ones), b << 16 | a);
     }
 }
