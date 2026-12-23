@@ -126,8 +126,8 @@ Performed on a shared x86-64 server with AVX2, alternating between both librarie
 | Decode WebP (lossless)              | 3.36 ms  | 6.45 ms       | 1.9x    |
 | Encode WebP (lossless, quality 0)   | 3.37 ms  | 4.50 ms       | 1.3x    |
 
-PNGs of images with many repetitions, such as ones that mostly consist of text, can take about 30% longer to encode
-than with image-rs, but end up a lot smaller.
+PNGs of text and screenshots are also encoded about 1.2x faster than with image-rs, while being 30-55% smaller. Tiny
+images that are not much larger than an icon can take slightly longer instead.
 
 ## Cargo Features
 RIL depends on a few other crates for certain features. All image encodings are implemented by RIL itself.
