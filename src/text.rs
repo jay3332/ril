@@ -5,10 +5,12 @@
 use crate::{Draw, Error::FontError, ImageViewMut, OverlayMode, Pixel};
 
 use fontdue::{
-    layout::{CoordinateSystem, GlyphPosition, Layout, LayoutSettings, TextStyle},
-    FontSettings,
+    layout::{
+        CoordinateSystem, GlyphPosition, GlyphRasterConfig, Layout, LayoutSettings, TextStyle,
+    },
+    FontSettings, Metrics,
 };
-use std::{fs::File, io::Read, path::Path};
+use std::{collections::HashMap, fs::File, io::Read, path::Path};
 
 /// Represents a single font along with its alternatives used to render text.
 /// Currently, this supports TrueType and OpenType fonts.
@@ -269,10 +271,15 @@ impl<'font, 'text, P: Pixel> TextSegment<'font, 'text, P> {
     }
 }
 
-/// Rasterizes and draws a single glyph of a layout.
+/// The glyphs that were already rasterized while drawing a layout, since most of them occur many
+/// times. The address of the font is included as fonts are only distinguished by a hash otherwise.
+type GlyphCache = HashMap<(*const fontdue::Font, GlyphRasterConfig), (Metrics, Vec<u8>)>;
+
+/// Draws a single glyph of a layout, and rasterizes it if it is not cached yet.
 fn render_glyph<P: Pixel>(
     image: &mut ImageViewMut<'_, P>,
     fonts: &[&fontdue::Font],
+    cache: &mut GlyphCache,
     glyph: &GlyphPosition<(P, OverlayMode)>,
     (x, y): (i32, i32),
 ) {
@@ -281,7 +288,10 @@ fn render_glyph<P: Pixel>(
     }
 
     let (fill, overlay) = glyph.user_data;
-    let (metrics, bitmap) = fonts[glyph.font_index].rasterize_config(glyph.key);
+    let font = fonts[glyph.font_index];
+    let (metrics, bitmap) = cache
+        .entry((std::ptr::from_ref(font), glyph.key))
+        .or_insert_with(|| font.rasterize_config(glyph.key));
     if metrics.width == 0 || metrics.height == 0 {
         return;
     }
@@ -316,9 +326,16 @@ fn render_layout<P: Pixel>(
 
     // SAFETY: already checked before calling
     let lines = unsafe { layout.lines().unwrap_unchecked() };
+    let mut cache = GlyphCache::with_capacity(glyphs.len().min(64));
     for line in lines {
         for glyph in &glyphs[line.glyph_start..=line.glyph_end] {
-            render_glyph(image, fonts, glyph, (glyph.x as i32, glyph.y as i32));
+            render_glyph(
+                image,
+                fonts,
+                &mut cache,
+                glyph,
+                (glyph.x as i32, glyph.y as i32),
+            );
         }
     }
 }
@@ -340,12 +357,13 @@ fn render_layout_with_alignment<P: Pixel>(
 
     // SAFETY: this was checked before calling
     let lines = unsafe { layout.lines().unwrap_unchecked() };
+    let mut cache = GlyphCache::with_capacity(glyphs.len().min(64));
     for (line, width) in lines.iter().zip(widths) {
         let ox = ((max_width - width) as f32).mul_add(fx, ox);
 
         for glyph in &glyphs[line.glyph_start..=line.glyph_end] {
             let position = ((glyph.x + ox) as i32, (glyph.y + oy) as i32);
-            render_glyph(image, fonts, glyph, position);
+            render_glyph(image, fonts, &mut cache, glyph, position);
         }
     }
 }
@@ -768,5 +786,39 @@ impl<P: Pixel> Draw<P> for TextLayout<'_, P> {
 impl<P: Pixel> Default for TextLayout<'_, P> {
     fn default() -> Self {
         Self::new()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{Image, Rgb};
+
+    #[test]
+    fn test_repeated_glyphs() -> crate::Result<()> {
+        let font = Font::open("tests/test_font_inter.ttf", 20.0)?;
+        let (red, blue) = (Rgb::new(255, 0, 0), Rgb::new(0, 0, 255));
+        // The same glyphs with different sizes and colors
+        let layout = TextLayout::new()
+            .with_segment(&TextSegment::new(&font, "abab ", red))
+            .with_segment(&TextSegment::new(&font, "abab ", blue).with_size(40.0))
+            .with_segment(&TextSegment::new(&font, "abab", blue));
+
+        let mut expected = Image::new(400, 80, Rgb::black());
+        for glyph in layout.inner.glyphs() {
+            // An empty cache for each glyph means that all of them are rasterized
+            render_glyph(
+                &mut expected.as_view_mut(),
+                &layout.fonts,
+                &mut GlyphCache::new(),
+                glyph,
+                (glyph.x as i32, glyph.y as i32),
+            );
+        }
+
+        let image = Image::new(400, 80, Rgb::black()).with(&layout);
+        assert!(image.pixels().flatten().any(|&pixel| pixel != Rgb::black()));
+        assert_eq!(image.data(), expected.data());
+        Ok(())
     }
 }
