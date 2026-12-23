@@ -3,21 +3,21 @@
 <a href=#3 id=3 data-nosnippet>3</a></span><span class="kw">const </span>MODULO: u32 = <span class="number">65521</span>;
 <a href=#4 id=4 data-nosnippet>4</a>
 <a href=#5 id=5 data-nosnippet>5</a><span class="doccomment">/// Calculates the Adler-32 checksum of the data.
-<a href=#6 id=6 data-nosnippet>6</a></span><span class="kw">pub fn </span>adler32(data: <span class="kw-2">&amp;</span>[u8]) -&gt; u32 {
+<a href=#6 id=6 data-nosnippet>6</a></span><span class="kw">pub fn </span>adler32(adler: u32, data: <span class="kw-2">&amp;</span>[u8]) -&gt; u32 {
 <a href=#7 id=7 data-nosnippet>7</a>    <span class="attr">#[cfg(target_arch = <span class="string">"x86_64"</span>)]
 <a href=#8 id=8 data-nosnippet>8</a>    </span><span class="kw">if </span><span class="macro">std::arch::is_x86_feature_detected!</span>(<span class="string">"avx2"</span>) {
 <a href=#9 id=9 data-nosnippet>9</a>        <span class="comment">// SAFETY: the feature is available
-<a href=#10 id=10 data-nosnippet>10</a>        </span><span class="kw">return unsafe </span>{ adler32_avx2(data) };
+<a href=#10 id=10 data-nosnippet>10</a>        </span><span class="kw">return unsafe </span>{ adler32_avx2(adler, data) };
 <a href=#11 id=11 data-nosnippet>11</a>    }
-<a href=#12 id=12 data-nosnippet>12</a>    adler32_generic(data)
+<a href=#12 id=12 data-nosnippet>12</a>    adler32_generic(adler, data)
 <a href=#13 id=13 data-nosnippet>13</a>}
 <a href=#14 id=14 data-nosnippet>14</a>
-<a href=#15 id=15 data-nosnippet>15</a><span class="kw">fn </span>adler32_generic(data: <span class="kw-2">&amp;</span>[u8]) -&gt; u32 {
+<a href=#15 id=15 data-nosnippet>15</a><span class="kw">fn </span>adler32_generic(adler: u32, data: <span class="kw-2">&amp;</span>[u8]) -&gt; u32 {
 <a href=#16 id=16 data-nosnippet>16</a>    <span class="kw">const </span>LANES: usize = <span class="number">16</span>;
 <a href=#17 id=17 data-nosnippet>17</a>    <span class="doccomment">/// Few enough bytes for the sum of each lane to fit into 16 bits.
 <a href=#18 id=18 data-nosnippet>18</a>    </span><span class="kw">const </span>BLOCK: usize = <span class="number">256 </span>* LANES;
 <a href=#19 id=19 data-nosnippet>19</a>
-<a href=#20 id=20 data-nosnippet>20</a>    <span class="kw">let </span>(<span class="kw-2">mut </span>a, <span class="kw-2">mut </span>b) = (<span class="number">1</span>, <span class="number">0</span>);
+<a href=#20 id=20 data-nosnippet>20</a>    <span class="kw">let </span>(<span class="kw-2">mut </span>a, <span class="kw-2">mut </span>b) = (adler &amp; <span class="number">0xFFFF</span>, adler &gt;&gt; <span class="number">16</span>);
 <a href=#21 id=21 data-nosnippet>21</a>    <span class="kw">for </span>block <span class="kw">in </span>data.chunks(BLOCK) {
 <a href=#22 id=22 data-nosnippet>22</a>        <span class="comment">// `a` is the sum of all bytes, and is added to `b` after each one. Every lane has its own sums, which
 <a href=#23 id=23 data-nosnippet>23</a>        // are only combined at the end.
@@ -52,7 +52,7 @@
 <a href=#52 id=52 data-nosnippet>52</a>
 <a href=#53 id=53 data-nosnippet>53</a><span class="attr">#[cfg(target_arch = <span class="string">"x86_64"</span>)]
 <a href=#54 id=54 data-nosnippet>54</a>#[target_feature(enable = <span class="string">"avx2"</span>)]
-<a href=#55 id=55 data-nosnippet>55</a></span><span class="kw">unsafe fn </span>adler32_avx2(data: <span class="kw-2">&amp;</span>[u8]) -&gt; u32 {
+<a href=#55 id=55 data-nosnippet>55</a></span><span class="kw">unsafe fn </span>adler32_avx2(adler: u32, data: <span class="kw-2">&amp;</span>[u8]) -&gt; u32 {
 <a href=#56 id=56 data-nosnippet>56</a>    <span class="attr">#[allow(clippy::wildcard_imports)]
 <a href=#57 id=57 data-nosnippet>57</a>    </span><span class="kw">use </span>std::arch::x86_64::<span class="kw-2">*</span>;
 <a href=#58 id=58 data-nosnippet>58</a>
@@ -76,7 +76,7 @@
 <a href=#76 id=76 data-nosnippet>76</a>        lanes.iter().sum::&lt;u32&gt;()
 <a href=#77 id=77 data-nosnippet>77</a>    };
 <a href=#78 id=78 data-nosnippet>78</a>
-<a href=#79 id=79 data-nosnippet>79</a>    <span class="kw">let </span>(<span class="kw-2">mut </span>a, <span class="kw-2">mut </span>b) = (<span class="number">1</span>, <span class="number">0</span>);
+<a href=#79 id=79 data-nosnippet>79</a>    <span class="kw">let </span>(<span class="kw-2">mut </span>a, <span class="kw-2">mut </span>b) = (adler &amp; <span class="number">0xFFFF</span>, adler &gt;&gt; <span class="number">16</span>);
 <a href=#80 id=80 data-nosnippet>80</a>    <span class="kw">let </span>zero = _mm256_setzero_si256();
 <a href=#81 id=81 data-nosnippet>81</a>    <span class="kw">let </span>ones = _mm256_set1_epi16(<span class="number">1</span>);
 <a href=#82 id=82 data-nosnippet>82</a>    <span class="kw">let </span>weights = _mm256_loadu_si256(WEIGHTS.as_ptr().cast());
@@ -239,7 +239,7 @@
 <a href=#239 id=239 data-nosnippet>239</a>
 <a href=#240 id=240 data-nosnippet>240</a>    <span class="attr">#[test]
 <a href=#241 id=241 data-nosnippet>241</a>    </span><span class="kw">fn </span>test_checksums() {
-<a href=#242 id=242 data-nosnippet>242</a>        <span class="macro">assert_eq!</span>(adler32(<span class="string">b"Wikipedia"</span>), <span class="number">0x11E6_0398</span>);
+<a href=#242 id=242 data-nosnippet>242</a>        <span class="macro">assert_eq!</span>(adler32(<span class="number">1</span>, <span class="string">b"Wikipedia"</span>), <span class="number">0x11E6_0398</span>);
 <a href=#243 id=243 data-nosnippet>243</a>        <span class="macro">assert_eq!</span>(crc32(<span class="number">0</span>, <span class="string">b"123456789"</span>), <span class="number">0xCBF4_3926</span>);
 <a href=#244 id=244 data-nosnippet>244</a>        <span class="macro">assert_eq!</span>(crc32(crc32(<span class="number">0</span>, <span class="string">b"1234"</span>), <span class="string">b"56789"</span>), <span class="number">0xCBF4_3926</span>);
 <a href=#245 id=245 data-nosnippet>245</a>
@@ -256,17 +256,21 @@
 <a href=#256 id=256 data-nosnippet>256</a>            a = (a + u32::from(byte)) % <span class="number">65521</span>;
 <a href=#257 id=257 data-nosnippet>257</a>            b = (b + a) % <span class="number">65521</span>;
 <a href=#258 id=258 data-nosnippet>258</a>        }
-<a href=#259 id=259 data-nosnippet>259</a>        <span class="macro">assert_eq!</span>(adler32(<span class="kw-2">&amp;</span>data), b &lt;&lt; <span class="number">16 </span>| a);
-<a href=#260 id=260 data-nosnippet>260</a>        <span class="macro">assert_eq!</span>(adler32_generic(<span class="kw-2">&amp;</span>data), b &lt;&lt; <span class="number">16 </span>| a);
-<a href=#261 id=261 data-nosnippet>261</a>        <span class="comment">// The largest sums possible
-<a href=#262 id=262 data-nosnippet>262</a>        </span><span class="kw">let </span>ones = [<span class="number">255</span>; <span class="number">5552 </span>* <span class="number">2</span>];
-<a href=#263 id=263 data-nosnippet>263</a>        <span class="kw">let </span>(<span class="kw-2">mut </span>a, <span class="kw-2">mut </span>b) = (<span class="number">1</span>, <span class="number">0</span>);
-<a href=#264 id=264 data-nosnippet>264</a>        <span class="kw">for </span><span class="kw-2">&amp;</span>byte <span class="kw">in </span><span class="kw-2">&amp;</span>ones {
-<a href=#265 id=265 data-nosnippet>265</a>            a = (a + u32::from(byte)) % <span class="number">65521</span>;
-<a href=#266 id=266 data-nosnippet>266</a>            b = (b + a) % <span class="number">65521</span>;
-<a href=#267 id=267 data-nosnippet>267</a>        }
-<a href=#268 id=268 data-nosnippet>268</a>        <span class="macro">assert_eq!</span>(adler32(<span class="kw-2">&amp;</span>ones), b &lt;&lt; <span class="number">16 </span>| a);
-<a href=#269 id=269 data-nosnippet>269</a>        <span class="macro">assert_eq!</span>(adler32_generic(<span class="kw-2">&amp;</span>ones), b &lt;&lt; <span class="number">16 </span>| a);
-<a href=#270 id=270 data-nosnippet>270</a>    }
-<a href=#271 id=271 data-nosnippet>271</a>}
+<a href=#259 id=259 data-nosnippet>259</a>        <span class="macro">assert_eq!</span>(adler32(<span class="number">1</span>, <span class="kw-2">&amp;</span>data), b &lt;&lt; <span class="number">16 </span>| a);
+<a href=#260 id=260 data-nosnippet>260</a>        <span class="macro">assert_eq!</span>(adler32_generic(<span class="number">1</span>, <span class="kw-2">&amp;</span>data), b &lt;&lt; <span class="number">16 </span>| a);
+<a href=#261 id=261 data-nosnippet>261</a>        <span class="macro">assert_eq!</span>(
+<a href=#262 id=262 data-nosnippet>262</a>            adler32(adler32(<span class="number">1</span>, <span class="kw-2">&amp;</span>data[..<span class="number">7000</span>]), <span class="kw-2">&amp;</span>data[<span class="number">7000</span>..]),
+<a href=#263 id=263 data-nosnippet>263</a>            b &lt;&lt; <span class="number">16 </span>| a
+<a href=#264 id=264 data-nosnippet>264</a>        );
+<a href=#265 id=265 data-nosnippet>265</a>        <span class="comment">// The largest sums possible
+<a href=#266 id=266 data-nosnippet>266</a>        </span><span class="kw">let </span>ones = [<span class="number">255</span>; <span class="number">5552 </span>* <span class="number">2</span>];
+<a href=#267 id=267 data-nosnippet>267</a>        <span class="kw">let </span>(<span class="kw-2">mut </span>a, <span class="kw-2">mut </span>b) = (<span class="number">1</span>, <span class="number">0</span>);
+<a href=#268 id=268 data-nosnippet>268</a>        <span class="kw">for </span><span class="kw-2">&amp;</span>byte <span class="kw">in </span><span class="kw-2">&amp;</span>ones {
+<a href=#269 id=269 data-nosnippet>269</a>            a = (a + u32::from(byte)) % <span class="number">65521</span>;
+<a href=#270 id=270 data-nosnippet>270</a>            b = (b + a) % <span class="number">65521</span>;
+<a href=#271 id=271 data-nosnippet>271</a>        }
+<a href=#272 id=272 data-nosnippet>272</a>        <span class="macro">assert_eq!</span>(adler32(<span class="number">1</span>, <span class="kw-2">&amp;</span>ones), b &lt;&lt; <span class="number">16 </span>| a);
+<a href=#273 id=273 data-nosnippet>273</a>        <span class="macro">assert_eq!</span>(adler32_generic(<span class="number">1</span>, <span class="kw-2">&amp;</span>ones), b &lt;&lt; <span class="number">16 </span>| a);
+<a href=#274 id=274 data-nosnippet>274</a>    }
+<a href=#275 id=275 data-nosnippet>275</a>}
 </code></pre></div></section></main></body></html>
