@@ -89,7 +89,11 @@ impl Palette {
             _ => 0,
         };
         let packed_width = width.div_ceil(1 << bits);
-        let mut out = Vec::with_capacity(pixels.len() / width * packed_width);
+        let len = pixels.len() / width * packed_width;
+        if self.colors.len() == 1 {
+            return (vec![[0, 0, 0, 255]; len], packed_width);
+        }
+        let mut out = Vec::with_capacity(len);
         let mut last = (self.colors[0], 0);
         for row in pixels.chunks_exact(width) {
             out.extend(row.chunks(1 << bits).map(|chunk| {

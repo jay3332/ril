@@ -1,6 +1,9 @@
 //! Counts how often everything is used, and estimates how many bits it is going to need.
 
-use super::{matches::Token, Rgba};
+use super::{
+    matches::{Token, SHORT_LEN},
+    Rgba,
+};
 use crate::codec::webp::lossless::{DISTANCE_CODES, LENGTH_CODES};
 use std::ops::Range;
 
@@ -223,6 +226,12 @@ impl Costs {
     #[inline(always)]
     pub fn len(&self, len: usize) -> u32 {
         self.lengths[len]
+    }
+
+    /// Returns the costs of the shortest lengths, starting from 1.
+    #[inline(always)]
+    pub fn short_lens(&self) -> &[u32; SHORT_LEN] {
+        self.lengths[1..].first_chunk().unwrap()
     }
 
     #[inline(always)]

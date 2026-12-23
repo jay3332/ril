@@ -194,6 +194,9 @@ fn write_stream(
         .iter()
         .any(|&[r, _, b, a]| [r, b, a] != [pixels[0][0], pixels[0][2], pixels[0][3]]);
     let palette = Palette::new(pixels);
+    if let Some(palette) = palette.as_ref().filter(|palette| palette.len() == 1) {
+        return write_paletted(writer, pixels, width, palette, &options);
+    }
     let ((cost, kind), palette_cost) = estimate(pixels, width, palette.as_ref());
     let Some(palette) = palette else {
         return write_transformed(writer, pixels, width, height, kind, &options);
@@ -319,7 +322,8 @@ fn find_cache_bits(
         width,
         matches,
         &no_hits,
-        |x, y| groups.get(x, y + first_row, width),
+        groups,
+        first_row,
         &groups.costs(true),
     );
     let is_literal = |token: &&Token| !matches!(token, Token::Copy { .. });
@@ -332,11 +336,10 @@ fn find_cache_bits(
         let hits = find_cached(pixels, bits);
         let mut tokens = first.clone();
         matches::replace_cached(&mut tokens, &hits);
-        let groups = Groups::new(pixels, width, &tokens, bits, block_bits);
+        let groups = Groups::new(pixels, width, &tokens, bits, block_bits, false);
         let costs = groups.costs(false);
-        let get_group = |x, y| groups.get(x, y, width);
-        let tokens = parse(pixels, width, matches, &hits, get_group, &costs);
-        let groups = Groups::new(pixels, width, &tokens, bits, block_bits);
+        let tokens = parse(pixels, width, matches, &hits, &groups, 0, &costs);
+        let groups = Groups::new(pixels, width, &tokens, bits, block_bits, false);
         let extra_bits = tokens.iter().map(|token| token.extra_bits()).sum::<u32>();
         let costs = groups.histograms.iter().map(|histogram| {
             let (values, header) = histogram.costs();
@@ -398,10 +401,14 @@ fn write_pixels(
         None
     };
     let mut tokens = find_runs(pixels, width);
+    // There is nothing to improve if this already is a single match, or as many as its size requires
+    let is_done = tokens.len() <= pixels.len().div_ceil(matches::MAX_LEN) + 1;
+    let passes = if is_done { 0 } else { options.passes };
+    let block_bits = block_bits.filter(|_| !is_done);
     let mut cache_bits = 0;
     let mut hits = Vec::new();
-    let mut groups = Groups::new(pixels, width, &tokens, cache_bits, block_bits);
-    if options.passes > 0 {
+    let mut groups = Groups::new(pixels, width, &tokens, cache_bits, block_bits, passes > 0);
+    if passes > 0 {
         let matches = Matches::new(pixels, width, options.depth);
         if options.has_cache {
             cache_bits = find_cache_bits(pixels, width, &matches, block_bits, &groups);
@@ -409,19 +416,20 @@ fn write_pixels(
         hits = find_cached(pixels, cache_bits);
         if cache_bits > 0 {
             matches::replace_cached(&mut tokens, &hits);
-            groups = Groups::new(pixels, width, &tokens, cache_bits, block_bits);
+            groups = Groups::new(pixels, width, &tokens, cache_bits, block_bits, true);
         }
-        for pass in 0..options.passes {
+        for pass in 0..passes {
             let costs = groups.costs(pass == 0);
             tokens = parse(
                 pixels,
                 width,
                 matches.slice(0..pixels.len()),
                 &hits,
-                |x, y| groups.get(x, y, width),
+                &groups,
+                0,
                 &costs,
             );
-            groups = Groups::new(pixels, width, &tokens, cache_bits, block_bits);
+            groups = Groups::new(pixels, width, &tokens, cache_bits, block_bits, false);
         }
     }
     drop(hits);
