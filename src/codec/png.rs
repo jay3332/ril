@@ -2,7 +2,7 @@
 
 use super::{
     checksum::crc32,
-    deflate::{count_bytes, deflate_zlib, entropy, Level},
+    deflate::{count_bytes, deflate_zlib, entropy, FastDeflater, Level},
     inflate::inflate_zlib,
     simd::{Bytes16, Sum},
     unfilter::unfilter_rows,
@@ -526,21 +526,14 @@ impl PngWriter {
 
         // The size was already checked when creating the image that this comes from
         let row_len = self.header.row_len(width).unwrap();
-        let filtered = filter_image(
-            data,
-            row_len,
-            self.header.filter_distance(),
-            self.filter,
-            matches!(self.level, Level::Matches { depth: 100.., .. }),
-        );
         let is_first = self.frames == 0;
         let sequence = (!is_first).then(|| self.next_sequence());
-        let level = self.level;
+        let (level, filter, distance) = (self.level, self.filter, self.header.filter_distance());
         write_chunk(out, if is_first { *b"IDAT" } else { *b"fdAT" }, |out| {
             if let Some(sequence) = sequence {
                 out.extend_from_slice(&sequence.to_be_bytes());
             }
-            *out = deflate_zlib(&filtered, level, std::mem::take(out));
+            *out = compress_image(data, row_len, distance, filter, level, std::mem::take(out));
         });
         self.frames += 1;
     }
@@ -572,28 +565,115 @@ fn write_chunk(out: &mut Vec<u8>, kind: [u8; 4], f: impl FnOnce(&mut Vec<u8>)) {
     out.extend_from_slice(&checksum.to_be_bytes());
 }
 
-multiversion! {
-fn filter_image(
+/// Filters all rows and compresses them.
+fn compress_image(
     data: &[u8],
     row_len: usize,
     distance: usize,
     filter: Filter,
-    is_thorough: bool,
+    level: Level,
+    out: Vec<u8>,
 ) -> Vec<u8> {
-    let height = data.len() / row_len;
-    let mut out = vec![0; (row_len + 1) * height];
-    let zeros = vec![0; row_len];
+    let first = vec![0; row_len];
+    let filtered_len = |data: &[u8]| data.len() / row_len * (row_len + 1);
+    if level != Level::Fast {
+        let is_thorough = matches!(level, Level::Matches { depth: 100.., .. });
+        let mut filtered = vec![0; filtered_len(data)];
+        filter_rows(&first, data, distance, filter, is_thorough, &mut filtered);
+        return deflate_zlib(&filtered, level, out);
+    }
+
+    let mut deflater = FastDeflater::new(filtered_len(data), out);
+    let chunk_len = (FastDeflater::CHUNK / (row_len + 1)).max(1) * row_len;
+    let (mut previous, mut rest) = (&*first, data);
+    while !rest.is_empty() {
+        // Do not leave a tiny chunk at the end
+        let is_last = rest.len() < chunk_len * 3 / 2;
+        let (rows, next) = rest.split_at(if is_last { rest.len() } else { chunk_len });
+        let is_flat = filter == Filter::Adaptive && is_flat(rows, row_len, distance);
+        let filter = if is_flat { Filter::None } else { filter };
+        let repetition = is_flat.then_some(distance);
+        deflater.add(filtered_len(rows), is_last, repetition, |out| {
+            filter_rows(previous, rows, distance, filter, false, out);
+        });
+        previous = &rows[rows.len() - row_len..];
+        rest = next;
+    }
+    deflater.finish()
+}
+
+multiversion! {
+/// Returns whether rows look like text or other graphics that mostly consist of areas with a single color.
+///
+/// The same shapes tend to occur many times in these, but filters make them look different every time.
+fn is_flat(data: &[u8], row_len: usize, distance: usize) -> bool {
+    /// Only one out of this many rows is looked at.
+    const STEP: usize = 8;
+
+    if row_len <= distance {
+        return false;
+    }
+    let (mut left, mut above, mut total) = ((0, 0), (0, 0), 0);
+    for rows in data.chunks_exact(row_len * STEP) {
+        let (previous, row) = rows[..row_len * 2].split_at(row_len);
+        let pairs = [
+            (&mut left, &row[..row_len - distance], &row[distance..]),
+            (&mut above, previous, row),
+        ];
+        for (sums, a, b) in pairs {
+            let (count, difference) = compare(a, b);
+            sums.0 += count;
+            sums.1 += difference;
+        }
+        total += row_len;
+    }
+    [left, above].iter().all(|&(count, difference)| {
+        // Filters turn everything that is almost empty into zeros, which is even better. They also work well
+        // if the colors are similar, as in gradients.
+        count > total / 50 && count < total / 10 * 3 && difference / count >= 32
+    })
+}
+}
+
+/// Returns how many bytes are different, and the sum of these differences.
+#[inline(always)]
+fn compare(a: &[u8], b: &[u8]) -> (usize, usize) {
+    /// Few enough values to count these with a single byte.
+    const BLOCK: usize = 240;
+
+    let (mut count, mut difference) = (0, 0);
+    for (a, b) in a.chunks(BLOCK).zip(b.chunks(BLOCK)) {
+        let pairs = a.iter().zip(b);
+        count += usize::from(pairs.fold(0_u8, |count, (a, b)| count + u8::from(a != b)));
+        let pairs = a.iter().zip(b);
+        difference += usize::from(pairs.fold(0_u16, |sum, (a, b)| sum + u16::from(a.abs_diff(*b))));
+    }
+    (count, difference)
+}
+
+multiversion! {
+/// Filters one or multiple rows, for which the one before them has to be given. The result also has the type
+/// of the filter for each of them.
+fn filter_rows(
+    previous: &[u8],
+    data: &[u8],
+    distance: usize,
+    filter: Filter,
+    is_thorough: bool,
+    out: &mut [u8],
+) {
+    let row_len = previous.len();
     let mut candidate = vec![0; if is_thorough { row_len } else { 0 }];
 
-    let mut previous = &*zeros;
+    let mut previous = previous;
     for (source, row) in data
         .chunks_exact(row_len)
         .zip(out.chunks_exact_mut(row_len + 1))
     {
         let (kind, row) = row.split_first_mut().unwrap();
         if filter == Filter::Adaptive && source == previous {
-            // The result only has zeros, which is what it was initialized with
             *kind = Filter::Up as u8;
+            row.fill(0);
             continue;
         }
         let filter = match filter {
@@ -607,7 +687,6 @@ fn filter_image(
         filter_row(filter, distance, previous, source, row);
         previous = source;
     }
-    out
 }
 }
 
@@ -862,7 +941,10 @@ mod tests {
         let filtered = pack(header, samples)
             .into_iter()
             .flat_map(|(len, rows)| {
-                filter_image(&rows, len, header.filter_distance(), filter, false)
+                let mut filtered = vec![0; rows.len() / len * (len + 1)];
+                let distance = header.filter_distance();
+                filter_rows(&vec![0; len], &rows, distance, filter, false, &mut filtered);
+                filtered
             })
             .collect::<Vec<_>>();
         write_chunk(&mut out, *b"IDAT", |out| {
@@ -930,6 +1012,50 @@ mod tests {
             };
             assert!(decoded == pack(expected, samples)[0].1, "{header:?}");
         });
+    }
+
+    /// Shapes that repeat without being aligned to each other, along with noise and gradients in between.
+    #[test]
+    fn test_flat_graphics() {
+        let (width, height) = (400, 700);
+        let mut random = Random(3);
+        for (color, channels) in [(Color::Luma, 1), (Color::Rgb, 3), (Color::Rgba, 4)] {
+            let mut data = vec![255; width * height * channels];
+            for _ in 0..1200 {
+                let (x, y) = (random.next() % (width - 8), random.next() % (height - 8));
+                let shape = random.next() % 20 + 1;
+                for i in 0..64 {
+                    if i * shape % 7 < 3 {
+                        let start = ((y + i / 8) * width + x + i % 8) * channels;
+                        data[start..start + channels].fill(shape as u8 * 5);
+                    }
+                }
+            }
+            for i in width * 300 * channels..width * 340 * channels {
+                data[i] = (random.next() % 3 + i / 50) as u8;
+            }
+            let row_len = width * channels;
+            assert!(is_flat(&data[..row_len * 200], row_len, channels));
+
+            let header = Header {
+                width: width as u32,
+                height: height as u32,
+                depth: 8,
+                color,
+                interlaced: false,
+            };
+            for level in [Level::Stored, Level::Fast] {
+                let mut encoded = Vec::new();
+                let mut writer =
+                    PngWriter::new(header, None, None, level, Filter::Adaptive, &mut encoded);
+                writer.write_frame(&data, None, &mut encoded);
+                PngWriter::finish(&mut encoded);
+                let mut reader = png::Decoder::new(&encoded[..]).read_info().unwrap();
+                let mut decoded = vec![0; reader.output_buffer_size()];
+                reader.next_frame(&mut decoded).unwrap();
+                assert!(decoded == data, "{header:?} {level:?}");
+            }
+        }
     }
 
     #[test]

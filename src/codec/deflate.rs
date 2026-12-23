@@ -5,6 +5,7 @@ use super::{
     checksum::adler32,
     huffman::{assign_codes, code_lengths},
     inflate::{CODE_LENGTH_ORDER, LENGTH_BASE, LENGTH_EXTRA},
+    matching_bytes,
 };
 
 /// How much effort is put into compressing data.
@@ -58,22 +59,33 @@ const fn distance_symbol(distance: usize) -> (usize, u32, u32) {
 
 /// Compresses the data as a zlib stream, and adds it to the output.
 pub fn deflate_zlib(data: &[u8], level: Level, out: Vec<u8>) -> Vec<u8> {
+    if level == Level::Fast {
+        let mut deflater = FastDeflater::new(data.len(), out);
+        if data.is_empty() {
+            deflater.add(0, true, None, |_| ());
+        }
+        let mut chunks = data.chunks(FastDeflater::CHUNK).peekable();
+        while let Some(chunk) = chunks.next() {
+            let fill = |buffer: &mut [u8]| buffer.copy_from_slice(chunk);
+            deflater.add(chunk.len(), chunks.peek().is_none(), None, fill);
+        }
+        return deflater.finish();
+    }
+
     let mut out = out;
     // Memory that ends up not being used is never touched, while growing the output copies it many times
     out.reserve(data.len() / 2 + 64);
-    let flags = if level == Level::Fast { 0x01 } else { 0x9C };
-    out.extend_from_slice(&[0x78, flags]);
+    out.extend_from_slice(&[0x78, 0x9C]);
 
     let mut writer = BitWriter::new(out);
     match level {
-        Level::Stored => write_stored(&mut writer, data, true),
-        Level::Fast => compress_fast(&mut writer, data),
+        Level::Stored | Level::Fast => write_stored(&mut writer, data, true),
         Level::Matches { depth, good_length } => {
             compress_matches(&mut writer, data, depth, good_length);
         }
     }
     let mut out = writer.finish();
-    out.extend_from_slice(&adler32(data).to_be_bytes());
+    out.extend_from_slice(&adler32(1, data).to_be_bytes());
     out
 }
 
@@ -302,29 +314,95 @@ fn write_end(writer: &mut BitWriter, codes: &Codes) {
     writer.write(code, bits);
 }
 
-multiversion! {
-fn compress_fast(writer: &mut BitWriter, data: &[u8]) {
-    /// Different parts of an image work better with different codes, but storing those takes up space.
-    const BLOCK: usize = 256 * 1024;
+/// Compresses data with [`Level::Fast`], without needing all of it at once.
+///
+/// Working on small parts that stay in the cache is a lot faster than going through all of the data multiple
+/// times, and does not need as much memory.
+pub struct FastDeflater {
+    writer: BitWriter,
+    finder: FastFinder,
+    /// What matches can refer to, followed by the current chunk.
+    buffer: Vec<u8>,
+    /// The size of the part of the buffer that was already compressed.
+    window: usize,
+    checksum: u32,
+}
 
-    let mut finder = FastFinder::new(data);
-    let mut start = 0;
-    loop {
-        // Do not leave a tiny block at the end
-        let rest = data.len() - start;
-        let end = start + if rest < BLOCK * 3 / 2 { rest } else { BLOCK };
-        let is_last = end == data.len();
-        if finder.is_worth_it(start, end) {
-            finder.find_all(start, end);
-            finder.write_block(writer, start, is_last);
-        } else {
-            write_runs(writer, &data[start..end], is_last);
+impl FastDeflater {
+    /// About how much data should be added at once.
+    ///
+    /// Different parts of an image work better with different codes, but storing those takes up space.
+    pub const CHUNK: usize = 256 * 1024;
+
+    /// Starts a stream for about as much data as the given length, which is added to the output.
+    pub fn new(len: usize, mut out: Vec<u8>) -> Self {
+        // Memory that ends up not being used is never touched, while growing the output copies it many times
+        out.reserve(len / 2 + 64);
+        out.extend_from_slice(&[0x78, 0x01]);
+        Self {
+            writer: BitWriter::new(out),
+            finder: FastFinder::new(),
+            buffer: Vec::new(),
+            window: 0,
+            checksum: 1,
         }
-        if is_last {
-            return;
-        }
-        start = end;
     }
+
+    /// Compresses a chunk with the given length, which is written to a slice by the function. That slice can
+    /// already contain anything.
+    ///
+    /// Whether to search for matches is estimated, unless it is known that there are a lot of them. In that
+    /// case, `repetition` is the size of whatever gets repeated, such as a pixel.
+    pub fn add(
+        &mut self,
+        len: usize,
+        is_last: bool,
+        repetition: Option<usize>,
+        fill: impl FnOnce(&mut [u8]),
+    ) {
+        let keep = self.window.min(WINDOW);
+        self.buffer.copy_within(self.window - keep..self.window, 0);
+        let end = keep + len;
+        if self.buffer.len() < end {
+            self.buffer.resize(end, 0);
+        }
+        let chunk = &mut self.buffer[keep..end];
+        fill(chunk);
+        self.checksum = adler32(self.checksum, chunk);
+        compress_fast(
+            &mut self.writer,
+            &mut self.finder,
+            &self.buffer[..end],
+            keep,
+            is_last,
+            repetition,
+        );
+        self.window = end;
+    }
+
+    pub fn finish(self) -> Vec<u8> {
+        let mut out = self.writer.finish();
+        out.extend_from_slice(&self.checksum.to_be_bytes());
+        out
+    }
+}
+
+multiversion! {
+fn compress_fast(
+    writer: &mut BitWriter,
+    finder: &mut FastFinder,
+    data: &[u8],
+    start: usize,
+    is_last: bool,
+    repetition: Option<usize>,
+) {
+    if finder.is_worth_it(data, start, repetition) {
+        finder.find_all(data, start, start, data.len(), repetition.unwrap_or(1));
+        finder.write_block(writer, data, start, is_last);
+    } else {
+        write_runs(writer, &data[start..], is_last);
+    }
+    finder.offset = finder.offset.wrapping_add((data.len() - start) as u32);
 }
 }
 
@@ -336,51 +414,64 @@ struct Sequence {
 }
 
 /// Finds matches by only looking at the last occurrence of something.
-struct FastFinder<'a> {
-    data: &'a [u8],
-    /// The last position of each hash, plus one.
+///
+/// All positions are relative to the start of the buffer, except for the ones in `heads`.
+struct FastFinder {
+    /// The last position of each hash. These can be outdated or wrap around, so matches have to be checked.
     heads: Vec<u32>,
+    /// How much data there was before the current chunk.
+    offset: u32,
     sequences: Vec<Sequence>,
+    counts: [[u32; 256]; 4],
+    lengths: [u32; 32],
+    distances: [u32; 32],
 }
 
-impl<'a> FastFinder<'a> {
+/// Returns the next [`FastFinder::MIN_MATCH`] bytes. There must be at least 8 bytes left.
+#[inline(always)]
+fn load_word(data: &[u8], position: usize) -> u64 {
+    u64::from_le_bytes(*data[position..].first_chunk().unwrap()) << 16
+}
+
+impl FastFinder {
     const HASH_BITS: u32 = 14;
     /// Shorter matches often take up more space than literals.
     const MIN_MATCH: usize = 6;
 
-    const fn new(data: &'a [u8]) -> Self {
+    const fn new() -> Self {
         Self {
-            data,
             heads: Vec::new(),
+            offset: 0,
             sequences: Vec::new(),
+            counts: [[0; 256]; 4],
+            lengths: [0; 32],
+            distances: [0; 32],
         }
     }
 
-    /// Returns the next [`Self::MIN_MATCH`] bytes. There must be at least 8 bytes left.
+    /// Returns the last position that has the same hash.
     #[inline(always)]
-    fn word(&self, position: usize) -> u64 {
-        u64::from_le_bytes(*self.data[position..].first_chunk().unwrap()) << 16
-    }
-
-    /// Returns one plus the last position that has the same hash.
-    #[inline(always)]
-    fn replace(&mut self, position: usize, word: u64) -> u32 {
+    fn replace(&mut self, position: u32, word: u64) -> u32 {
         let hash = word.wrapping_mul(0x9E37_79B9_7F4A_7C15) >> (64 - Self::HASH_BITS);
-        std::mem::replace(&mut self.heads[hash as usize], position as u32 + 1)
+        std::mem::replace(&mut self.heads[hash as usize], position)
     }
 
     /// Estimates how much smaller a small part of a block would be with matches.
     #[inline(always)]
-    fn is_worth_it(&mut self, start: usize, end: usize) -> bool {
+    fn is_worth_it(&mut self, data: &[u8], start: usize, repetition: Option<usize>) -> bool {
         const PROBE: usize = 16 * 1024;
         /// How many bits a match takes up on average.
         const MATCH_BITS: f32 = 22.0;
 
-        if end - start < 64 || self.data.len() > u32::MAX as usize - 1 {
+        let end = data.len();
+        if end - start < 64 || end > u32::MAX as usize {
             return false;
         }
         if self.heads.is_empty() {
             self.heads = vec![0; 1 << Self::HASH_BITS];
+        }
+        if repetition.is_some() {
+            return true;
         }
         let middle = start + (end - start) / 2;
         let (from, to) = (
@@ -388,20 +479,20 @@ impl<'a> FastFinder<'a> {
             end.min(middle + PROBE / 2),
         );
         // There is not much to gain if almost everything is a part of runs already
-        let zeros = self.data[from..to].iter().filter(|&&byte| byte == 0);
+        let zeros = data[from..to].iter().filter(|&&byte| byte == 0);
         if zeros.count() > (to - from) / 128 * 127 {
             return false;
         }
 
-        self.find_all(from, to);
+        self.find_all(data, start, from, to, 1);
         // Runs of zeros do not need any of this to be found, so these are left out
         let mut frequencies = [0; 256];
         let (mut position, mut matches, mut matched) = (from, 0, 0);
         for sequence in &self.sequences {
             let start = position + sequence.literals as usize;
             let end = start + sequence.length as usize;
-            let is_zero = self.data[start..end].iter().all(|&byte| byte == 0);
-            for &byte in &self.data[position..if is_zero { start } else { end }] {
+            let is_zero = data[start..end].iter().all(|&byte| byte == 0);
+            for &byte in &data[position..if is_zero { start } else { end }] {
                 frequencies[byte as usize] += 1;
             }
             if !is_zero {
@@ -413,47 +504,54 @@ impl<'a> FastFinder<'a> {
         let bits = entropy(&frequencies);
         let total = frequencies.iter().sum::<u32>().max(1);
         let saved = bits * matched as f32 / total as f32 - matches as f32 * MATCH_BITS;
-        saved > bits / 6.0
+        saved > bits / 6.0 && matched > matches * 16
     }
 
     #[inline(always)]
-    fn find_all(&mut self, start: usize, end: usize) {
+    fn find_all(&mut self, data: &[u8], chunk: usize, start: usize, end: usize, step: usize) {
+        // What has to be added to a position to get the one that is stored
+        let offset = self.offset.wrapping_sub(chunk as u32);
         self.sequences.clear();
+        self.counts = [[0; 256]; 4];
+        self.lengths = [0; 32];
+        self.distances = [0; 32];
         // The hash uses 8 bytes, even though 2 of them are ignored
         let last = end.saturating_sub(8);
         let (mut position, mut written) = (start, start);
         while position < last {
-            let word = self.word(position);
-            let head = self.replace(position, word) as usize;
-            // The start of the data is never found, which means that there is no need to check for 0. Probing
-            // could have added positions that are only reached now, those wrap around to large distances.
-            let mut candidate = head.saturating_sub(1);
-            let is_match = self.word(candidate) == word
-                && position.wrapping_sub(candidate).wrapping_sub(1) < WINDOW;
+            let word = load_word(data, position);
+            let current = offset.wrapping_add(position as u32);
+            let distance = current.wrapping_sub(self.replace(current, word)) as usize;
+            // Positions that are outside of the buffer wrap around to large ones
+            let is_near = distance.wrapping_sub(1) < WINDOW.min(position);
+            let mut candidate = if is_near { position - distance } else { 0 };
+            let is_match = is_near & (load_word(data, candidate) == word);
             if !is_match {
                 // Skip over data that does not have any matches
-                position += 1 + (position - written) / 32;
+                position += step + (position - written) / 32;
                 continue;
             }
             let mut length = Self::MIN_MATCH
                 + matching_bytes(
-                    &self.data[candidate + Self::MIN_MATCH..candidate + end - position],
-                    &self.data[position + Self::MIN_MATCH..end],
+                    &data[candidate + Self::MIN_MATCH..candidate + end - position],
+                    &data[position + Self::MIN_MATCH..end],
                 );
 
-            while position > written
-                && candidate > 0
-                && self.data[position - 1] == self.data[candidate - 1]
-            {
+            while position > written && candidate > 0 && data[position - 1] == data[candidate - 1] {
                 position -= 1;
                 candidate -= 1;
                 length += 1;
             }
             let mut literals = position - written;
+            if literals > 0 {
+                count_bytes(&mut self.counts, &data[written..position]);
+            }
             let distance = position - candidate;
             position += length;
             written = position;
             split_run(length, |length| {
+                self.lengths[LENGTH_SYMBOLS[length - 3].0 as usize] += 1;
+                self.distances[distance_symbol(distance).0] += 1;
                 self.sequences.push(Sequence {
                     literals: std::mem::take(&mut literals) as u32,
                     length: length as u16,
@@ -462,9 +560,11 @@ impl<'a> FastFinder<'a> {
                 });
             });
             if position < last {
-                self.replace(position - 2, self.word(position - 2));
+                let current = offset.wrapping_add(position as u32 - 2);
+                self.replace(current, load_word(data, position - 2));
             }
         }
+        count_bytes(&mut self.counts, &data[written..end]);
         // There is nothing that follows the last literals
         self.sequences.push(Sequence {
             literals: (end - written) as u32,
@@ -474,38 +574,36 @@ impl<'a> FastFinder<'a> {
     }
 
     #[inline(always)]
-    fn write_block(&self, writer: &mut BitWriter, start: usize, is_last: bool) {
-        let mut counts = [[0; 256]; 4];
+    fn write_block(&self, writer: &mut BitWriter, data: &[u8], start: usize, is_last: bool) {
         let mut literals = [0; 288];
-        let mut distances = [0; 32];
-        let mut position = start;
-        for sequence in &self.sequences {
-            let end = position + sequence.literals as usize;
-            count_bytes(&mut counts, &self.data[position..end]);
-            position = end + sequence.length as usize;
-            if sequence.length > 0 {
-                let symbol = LENGTH_SYMBOLS[sequence.length as usize - 3].0;
-                literals[symbol as usize + 257] += 1;
-                distances[distance_symbol(sequence.distance as usize + 1).0] += 1;
-            }
-        }
+        literals[257..].copy_from_slice(&self.lengths[..31]);
+        let mut distances = self.distances;
         for (symbol, frequency) in literals[..256].iter_mut().enumerate() {
-            *frequency = counts.iter().map(|counts| counts[symbol]).sum();
+            *frequency = self.counts.iter().map(|counts| counts[symbol]).sum();
         }
 
         let codes = write_header(writer, &mut literals, &mut distances, is_last);
+        // The codes of all lengths along with their additional bits, so that these are only combined once
+        let lengths: [u32; 256] = std::array::from_fn(|i| {
+            let (symbol, extra_bits) = LENGTH_SYMBOLS[i];
+            let (code, bits) = split_code(codes.literals[symbol as usize + 257]);
+            let extra = (i + 3) as u32 - u32::from(LENGTH_BASE[symbol as usize]);
+            code as u32 | extra << bits | (bits + u32::from(extra_bits)) << 24
+        });
+
         let mut position = start;
         for sequence in &self.sequences {
             let end = position + sequence.literals as usize;
-            write_literals(writer, &codes.literals, &self.data[position..end]);
+            if end > position {
+                write_literals(writer, &codes.literals, &data[position..end]);
+            }
             position = end + sequence.length as usize;
             if sequence.length > 0 {
-                write_match(
-                    writer,
-                    &codes,
-                    sequence.length as usize,
-                    sequence.distance as usize + 1,
-                );
+                let length = lengths[sequence.length as usize - 3];
+                writer.add(u64::from(length & 0xFF_FFFF), length >> 24);
+                let (symbol, extra, extra_bits) = distance_symbol(sequence.distance as usize + 1);
+                let (code, bits) = split_code(codes.distances[symbol]);
+                writer.write(code | u64::from(extra) << bits, bits + extra_bits);
             }
         }
         write_end(writer, &codes);
@@ -682,26 +780,6 @@ impl<'a> Matcher<'a> {
     }
 }
 
-/// Returns how many bytes are the same at the start of two slices of the same length.
-#[inline(always)]
-pub fn matching_bytes(a: &[u8], b: &[u8]) -> usize {
-    let mut length = 0;
-    for (a, b) in a.chunks_exact(8).zip(b.chunks_exact(8)) {
-        let difference =
-            u64::from_le_bytes(a.try_into().unwrap()) ^ u64::from_le_bytes(b.try_into().unwrap());
-        if difference != 0 {
-            return length + difference.trailing_zeros() as usize / 8;
-        }
-        length += 8;
-    }
-    length
-        + a[length..]
-            .iter()
-            .zip(&b[length..])
-            .take_while(|(a, b)| a == b)
-            .count()
-}
-
 /// Returns how many bits are needed if every symbol takes up as much space as it should ideally.
 pub fn entropy(frequencies: &[u32]) -> f32 {
     let total = frequencies.iter().sum::<u32>() as f32;
@@ -875,6 +953,38 @@ mod tests {
                 data.extend((0..random() % 20).map(|i| i as u8));
             }
             check(&data);
+        }
+    }
+
+    #[test]
+    fn test_chunks() {
+        // Matches have to work across chunks of all sizes, including ones that are smaller than the window
+        let data = (0..200_000_u32)
+            .map(|i| (i / 4 * i / 4 % 1009 % 7 * 30 + i % 4) as u8)
+            .collect::<Vec<_>>();
+        for sizes in [
+            &[1, 5, 0, 30, 9][..],
+            &[1000, 50_000],
+            &[40_000],
+            &[32_768, 3],
+        ] {
+            for repetition in [None, Some(1), Some(4)] {
+                let mut deflater = FastDeflater::new(data.len(), Vec::new());
+                let mut rest = &data[..];
+                for &size in sizes.iter().cycle().take(100) {
+                    let (chunk, next) = rest.split_at(size.min(rest.len()));
+                    deflater.add(chunk.len(), false, repetition, |out| {
+                        out.copy_from_slice(chunk);
+                    });
+                    rest = next;
+                }
+                deflater.add(rest.len(), true, repetition, |out| {
+                    out.copy_from_slice(rest);
+                });
+                let compressed = deflater.finish();
+                let result = inflate_zlib(&compressed, data.len());
+                assert!(result.as_deref() == Ok(&data), "{sizes:?} {repetition:?}");
+            }
         }
     }
 
