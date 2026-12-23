@@ -26,16 +26,18 @@ pub struct Groups {
 }
 
 impl Groups {
-    /// Finds groups for blocks of the given size, or uses the same codes for the entire image.
+    /// Finds groups for blocks of the given size, or uses the same codes for the entire image. This is faster
+    /// if these are only needed to guess what the costs of everything are going to be.
     pub fn new(
         pixels: &[Rgba],
         width: usize,
         tokens: &[Token],
         cache_bits: u32,
         block_bits: Option<u32>,
+        is_guess: bool,
     ) -> Self {
         if let Some(bits) = block_bits {
-            return find_groups(pixels, width, tokens, cache_bits, bits);
+            return find_groups(pixels, width, tokens, cache_bits, bits, is_guess);
         }
         let mut histogram = Histogram::new(cache_bits);
         let mut position = 0;
@@ -236,8 +238,51 @@ fn write_lengths(writer: &mut BitWriter, lengths: &[u8]) {
     }
 }
 
-/// How often everything is used in a block, without anything that is not used at all.
-type Block = Vec<(u16, u16)>;
+/// How often everything is used in each block, without anything that is not used at all.
+#[derive(Default)]
+struct Blocks {
+    counts: Vec<(u16, u16)>,
+    /// Where the counts of each block end.
+    ends: Vec<usize>,
+}
+
+impl Blocks {
+    #[allow(
+        clippy::missing_const_for_fn,
+        reason = "this is not possible with the oldest supported version"
+    )]
+    fn len(&self) -> usize {
+        self.ends.len()
+    }
+
+    #[inline(always)]
+    fn iter(&self) -> impl Iterator<Item = &[(u16, u16)]> {
+        let mut start = 0;
+        self.ends.iter().map(move |&end| {
+            let block = &self.counts[start..end];
+            start = end;
+            block
+        })
+    }
+
+    fn push(&mut self, counts: &[u32]) {
+        const LANES: usize = 16;
+
+        for (i, chunk) in counts.chunks(LANES).enumerate() {
+            // Almost everything is not used by a single block
+            if chunk.iter().fold(0, |all, count| all | count) == 0 {
+                continue;
+            }
+            for (j, &count) in chunk.iter().enumerate() {
+                if count > 0 {
+                    let count = count.min(u16::MAX.into()) as u16;
+                    self.counts.push(((i * LANES + j) as u16, count));
+                }
+            }
+        }
+        self.ends.push(self.counts.len());
+    }
+}
 
 /// Splits an image into blocks, and finds ones that can share the same codes.
 fn find_groups(
@@ -246,11 +291,12 @@ fn find_groups(
     tokens: &[Token],
     cache_bits: u32,
     block_bits: u32,
+    is_guess: bool,
 ) -> Groups {
     let blocks = count_blocks(pixels, width, tokens, cache_bits, block_bits);
     let mut assigned = classify(&blocks);
     let mut histograms = collect(&blocks, &assigned, cache_bits);
-    for _ in 0..2 {
+    for _ in 0..if is_guess { 0 } else { 2 } {
         reassign(&blocks, &histograms, &mut assigned);
         histograms = collect(&blocks, &assigned, cache_bits);
     }
@@ -289,19 +335,17 @@ fn count_blocks(
     tokens: &[Token],
     cache_bits: u32,
     block_bits: u32,
-) -> Vec<Block> {
+) -> Blocks {
     let len = Histogram::new(cache_bits).counts.len();
     let height = pixels.len() / width;
     let blocks_per_row = width.div_ceil(1 << block_bits);
-    let mut blocks = Vec::with_capacity(blocks_per_row * height.div_ceil(1 << block_bits));
+    let mut blocks = Blocks::default();
     // Only a single row of blocks is needed at a time
     let mut counts = vec![0_u32; len * blocks_per_row];
     let mut flush = |counts: &mut [u32]| {
-        blocks.extend(counts.chunks_exact(len).map(|counts| {
-            let used = counts.iter().enumerate().filter(|(_, count)| **count > 0);
-            used.map(|(i, &count)| (i as u16, count.min(u16::MAX.into()) as u16))
-                .collect::<Block>()
-        }));
+        for counts in counts.chunks_exact(len) {
+            blocks.push(counts);
+        }
         counts.fill(0);
     };
     let (mut x, mut y) = (0, 0);
@@ -330,7 +374,7 @@ fn count_blocks(
 }
 
 /// Creates groups of blocks that need a similar amount of bits for each channel.
-fn classify(blocks: &[Block]) -> Vec<u8> {
+fn classify(blocks: &Blocks) -> Vec<u8> {
     // There should be enough blocks for each of the combinations
     let level_count = ((blocks.len() as f32 / 8.0).cbrt() as usize).clamp(1, 4);
 
@@ -371,7 +415,7 @@ fn classify(blocks: &[Block]) -> Vec<u8> {
     levels
 }
 
-fn collect(blocks: &[Block], assigned: &[u8], cache_bits: u32) -> Vec<Histogram> {
+fn collect(blocks: &Blocks, assigned: &[u8], cache_bits: u32) -> Vec<Histogram> {
     let count = assigned
         .iter()
         .copied()
@@ -389,7 +433,7 @@ fn collect(blocks: &[Block], assigned: &[u8], cache_bits: u32) -> Vec<Histogram>
 
 multiversion! {
 /// Moves every block to the group that needs the least amount of bits for it.
-fn reassign(blocks: &[Block], histograms: &[Histogram], assigned: &mut [u8]) {
+fn reassign(blocks: &Blocks, histograms: &[Histogram], assigned: &mut [u8]) {
     const LANES: usize = 8;
 
     let len = histograms[0].counts.len();
